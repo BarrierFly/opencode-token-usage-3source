@@ -21,13 +21,7 @@
 
 需要 **OpenCode 2** 和 **Node.js 22+**。已验证宿主版本及 OpenTUI 引擎限制见[兼容性](#兼容性)。
 
-本 fork 从 GitHub 安装，不发布到 npm。OpenCode 会克隆仓库并执行 `prepare` 脚本构建 `dist/`，因此首次安装需要可访问 npm 以获取构建依赖。
-
-```bash
-opencode plugin add github:BarrierFly/opencode-token-usage-3source
-```
-
-也可以克隆到本地构建，再从项目的 `opencode.json(c)` 加载该目录：
+本 fork 不发布到 npm。安装方式是克隆仓库、构建，再把检出目录作为本地插件目录交给 OpenCode：
 
 ```bash
 git clone https://github.com/BarrierFly/opencode-token-usage-3source.git
@@ -35,6 +29,8 @@ cd opencode-token-usage-3source
 npm ci
 npm run build
 ```
+
+把检出目录的**绝对路径**加入项目 `opencode.json` 或 `opencode.jsonc` 的 `plugins`（想在所有项目生效则写进 `~/.config/opencode/opencode.jsonc`）：
 
 ```json
 {
@@ -45,7 +41,9 @@ npm run build
 }
 ```
 
-带 `package.json` 且包含 `name` 与 `exports` 的本地插件目录，会像已发布包一样解析 `.`（服务端）与 `./tui` 入口。修改源码后需重新运行 `npm run build`，再重启 OpenCode（或执行 `opencode service restart`）以加载新构建。
+然后重启 OpenCode。带 `package.json` 且包含 `name` 与 `exports` 的本地插件目录，会像已发布包一样解析 `.`（服务端）与 `./tui` 两个入口，不需要额外的包装文件。修改源码后需重新运行 `npm run build`，再重启 OpenCode（或执行 `opencode service restart`）以加载新构建。
+
+`npm ci` 安装依赖但不会自动构建，随后需运行 `npm run build` 生成 `dist/`。首次构建需要可访问 npm 以获取构建依赖。若缺少 `dist/`，OpenCode 会为该目录记录加载失败，而不是显示面板。
 
 ### 项目简介
 
@@ -76,20 +74,18 @@ npm run build
 
 ### 其他安装方式
 
-除了上述命令，也可以在项目的 `opencode.json` 或 `opencode.jsonc` 中引用 GitHub 仓库或本地检出目录：
+**仅加载终端入口。** 连接远程服务器时，把同一个本地目录加入本机 `~/.config/opencode/cli.json` 的 `plugins`，只加载终端入口；配置路径遵循 `XDG_CONFIG_HOME`。
+
+**相对路径。** 以 `./` 开头的路径相对包含它的配置文件解析，适合把检出目录放在正在开发的仓库内：
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": [
-    "github:BarrierFly/opencode-token-usage-3source#main"
-  ]
+  "plugins": ["./vendor/opencode-token-usage-3source"]
 }
 ```
 
-`github:owner/repo#ref` 可固定分支、标签或提交；需要走 HTTPS 或既有 Git 凭据时使用 npm 兼容的 Git URL，如 `git+https://github.com/BarrierFly/opencode-token-usage-3source.git`。本地目录同理：把用 `npm run build` 构建过的检出目录的绝对路径（或以 `./` 开头、相对配置文件解析的路径）填进 `plugins`。
-
-连接远程服务器时，可将同一条目加入本机 `~/.config/opencode/cli.json` 的 `plugins`，仅加载终端入口；配置路径遵循 `XDG_CONFIG_HOME`。
+**检出目录放在别处。** 在任意位置构建一次，让所有项目都指向这个绝对路径；拉取更新后重新构建并重启生效。配置的本地路径必须是目录，不能是单个文件。
 
 ### 兼容性
 
@@ -215,7 +211,7 @@ npm run build
 npm run test:smoke
 ```
 
-`npm install`／`npm ci` 与 `npm pack` 会执行 `prepare`／`prepack` 构建 `dist/`；从 Git 安装只执行 `prepare`，因此 `opencode plugin add github:BarrierFly/opencode-token-usage-3source` 安装出的包始终包含构建产物。
+`npm pack` 会执行 `prepack` 构建 `dist/`；作为本地插件目录使用时，真正需要的是上面显式执行的 `npm run build`。用作本地插件目录的检出目录必须先构建，因为 OpenCode 加载的是 `dist/index.js` 与 `dist/tui.js`。
 
 lint 使用 ESLint 10 Flat Config 及 JavaScript／TypeScript 推荐规则，不引入格式化或 React 规则。检查覆盖源码、测试、脚本和根目录 JavaScript 文件，忽略构建产物、依赖、临时目录及生成的价格快照。可运行 `npm run lint:fix` 自动修复支持的问题。在 Node 22 分支，ESLint 要求 >=22.13；也支持 Node >=24。该开发工具要求不改变插件运行时 Node.js 22+ 的最低要求。
 
@@ -247,7 +243,7 @@ OPENCODE_BIN=/absolute/path/to/opencode-2.0.28 npm run test:smoke
 
 `OPENCODE_BIN` 为版本检查、隔离服务端和 TUI 统一选择同一个可执行文件。相对路径以执行命令时的目录为基准解析。smoke 输出和 `result.json` 会记录宿主版本与所选二进制；已测试组合见[验证记录](docs/verification.md)。
 
-从源码加载时，先运行 `npm ci && npm run build`，再将检出目录的绝对路径加入目标项目的 `plugins`；也可直接用 `opencode plugin add github:BarrierFly/opencode-token-usage-3source` 安装该仓库。从 Git 安装会执行 `prepare` 构建脚本，因此不会用到缺失或过期的 `dist/`。
+加载插件时，先在检出目录运行 `npm ci && npm run build`，再把该目录的绝对路径加入目标项目的 `plugins`。OpenCode 会通过其 `package.json` 解析目录的 `.` 与 `./tui` 入口，因此只需一个已构建的检出目录；拉取更新后重新构建并重启生效。
 
 ### 文档
 

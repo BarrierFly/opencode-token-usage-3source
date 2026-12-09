@@ -56,7 +56,6 @@
     "test:smoke": "node scripts/smoke.mjs",
     "prices:update": "tsx scripts/update-prices.ts",
     "release:patch": "npm version patch",
-    "prepare": "node scripts/build.mjs",
     "prepublishOnly": "npm run lint && npm run typecheck && npm test",
     "prepack": "npm run build"
   },

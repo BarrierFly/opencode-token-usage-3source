@@ -21,13 +21,7 @@
 
 Requires **OpenCode 2** and **Node.js 22+**. See [Compatibility](#compatibility) for verified host versions and the OpenTUI engine caveat.
 
-This fork is installed from GitHub; it is not published to npm. OpenCode clones the repository and runs the `prepare` script, which builds `dist/`. The first install therefore needs npm network access for the build dependencies.
-
-```bash
-opencode plugin add github:BarrierFly/opencode-token-usage-3source
-```
-
-You can also clone and build locally, then load the directory from your project's `opencode.json(c)`:
+This fork is not published to npm. Install it by cloning the repository, building it, and pointing OpenCode at the checkout as a local plugin directory:
 
 ```bash
 git clone https://github.com/BarrierFly/opencode-token-usage-3source.git
@@ -35,6 +29,8 @@ cd opencode-token-usage-3source
 npm ci
 npm run build
 ```
+
+Add the checkout's absolute path to `plugins` in your project's `opencode.json` or `opencode.jsonc` (or in `~/.config/opencode/opencode.jsonc` for every project):
 
 ```json
 {
@@ -45,7 +41,9 @@ npm run build
 }
 ```
 
-A local plugin directory whose `package.json` has a `name` and `exports` resolves its `.` (server) and `./tui` entries exactly like a published package. After editing the source, run `npm run build` again and restart OpenCode (or run `opencode service restart`) so the new build loads.
+Then restart OpenCode. A local plugin directory whose `package.json` has a `name` and `exports` resolves its `.` (server) and `./tui` entries exactly like a published package, so no extra wrapper file is needed. After editing the source, run `npm run build` again and restart OpenCode (or run `opencode service restart`) so the new build loads.
+
+`npm ci` installs dependencies but does not build; run `npm run build` afterwards to produce `dist/`. The first build needs npm network access for the build dependencies. If `dist/` is missing, OpenCode logs a load failure for the directory instead of showing the panel.
 
 ### Overview
 
@@ -76,20 +74,18 @@ Questions about setup, costs, subagents, reasoning speed or privacy? See the [FA
 
 ### Other installation options
 
-Instead of the command above, add the GitHub repository or a local checkout to your project's `opencode.json` or `opencode.jsonc`:
+**TUI-only loading.** For remote sessions, add the same local directory to `plugins` in your local `~/.config/opencode/cli.json` to load only the terminal entry point. The configuration path follows `XDG_CONFIG_HOME`.
+
+**Relative path.** A `./`-prefixed path is resolved from the config file that contains it, which keeps a checkout inside the repository you are working on:
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": [
-    "github:BarrierFly/opencode-token-usage-3source#main"
-  ]
+  "plugins": ["./vendor/opencode-token-usage-3source"]
 }
 ```
 
-`github:owner/repo#ref` pins a branch, tag or commit; use an npm-compatible Git URL such as `git+https://github.com/BarrierFly/opencode-token-usage-3source.git` to install through HTTPS or Git credentials. A local directory works the same way: point the entry at the absolute path (or a `./`-relative path, resolved from the config file) of a checkout you built with `npm run build`.
-
-For remote sessions, add the same entry to `plugins` in your local `~/.config/opencode/cli.json` to load only the terminal entry point. The configuration path follows `XDG_CONFIG_HOME`.
+**Keeping the checkout elsewhere.** Build once in any location and point every project at that one absolute path, then rebuild and restart after pulling updates. A configured local path must be a directory, not a single file.
 
 ### Compatibility
 
@@ -215,7 +211,7 @@ npm run build
 npm run test:smoke
 ```
 
-`npm install`/`npm ci` and `npm pack` run `prepare`/`prepack`, which build `dist/`. Git installs run only `prepare`, so `opencode plugin add github:BarrierFly/opencode-token-usage-3source` always produces a built package.
+`npm pack` runs `prepack`, which builds `dist/`; the explicit `npm run build` above is what a local plugin directory needs. A checkout used as a local plugin directory must be built, because OpenCode loads `dist/index.js` and `dist/tui.js`.
 
 Lint uses ESLint 10 Flat Config with the JavaScript/TypeScript recommended rules, without formatting or React rules. It covers source, tests, scripts, and root JavaScript files, excluding build output, dependencies, temporary directories, and the generated price snapshot. Use `npm run lint:fix` for supported automatic fixes. On Node 22, ESLint requires >=22.13; Node >=24 is also supported. This development-tool requirement does not change the plugin's Node.js 22+ runtime minimum.
 
@@ -247,7 +243,7 @@ OPENCODE_BIN=/absolute/path/to/opencode-2.0.28 npm run test:smoke
 
 `OPENCODE_BIN` selects the same executable for the version check, isolated server, and TUI. Relative paths resolve from the directory where you run the command. The host version and selected binary are recorded in the smoke output and `result.json`; see the [verification record](docs/verification.md) for tested combinations.
 
-To load the plugin from source, run `npm ci && npm run build` and add the checkout's absolute path to `plugins` in the target project, or install the repository directly with `opencode plugin add github:BarrierFly/opencode-token-usage-3source`. Installing from Git runs the `prepare` build script, so a checkout is never used with a stale or missing `dist/`.
+To load the plugin, run `npm ci && npm run build` in a checkout and add that directory's absolute path to `plugins` in the target project. OpenCode resolves the directory's `.` and `./tui` entries through its `package.json`, so a built checkout is all it needs; rebuild and restart after pulling changes.
 
 ### Documentation
 

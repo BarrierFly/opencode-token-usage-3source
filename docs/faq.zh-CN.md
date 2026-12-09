@@ -6,7 +6,7 @@
 
 ## 如何在 OpenCode 中查看 token 用量？
 
-用 `opencode plugin add github:BarrierFly/opencode-token-usage-3source` 从 GitHub 安装本 fork，或克隆后运行 `npm ci && npm run build`，再把检出目录的绝对路径加入 `opencode.json(c)` 的 `plugins`。随后重启 OpenCode 2。通过侧边栏的 **Token Usage** 面板或输入 `/token-usage`，查看已上报的输入、输出、推理和缓存 token。会话用量包含其后代子代理，不按文本长度推算。从 Git 安装会执行 `prepare` 构建脚本，因此 `dist/` 一定已构建。插件需要 Node.js 22+，OpenTUI 引擎限制见 [README 的兼容性说明](../README.zh-CN.md#兼容性)。安装与快速上手见 [README](../README.zh-CN.md#安装)。
+本 fork 不发布到 npm：克隆后运行 `npm ci && npm run build`，再把检出目录的绝对路径加入 `opencode.json(c)` 的 `plugins`，随后重启 OpenCode 2。通过侧边栏的 **Token Usage** 面板或输入 `/token-usage`，查看已上报的输入、输出、推理和缓存 token。会话用量包含其后代子代理，不按文本长度推算。必须先构建，因为 OpenCode 加载的是该目录的 `dist/` 入口。插件需要 Node.js 22+，OpenTUI 引擎限制见 [README 的兼容性说明](../README.zh-CN.md#兼容性)。安装与快速上手见 [README](../README.zh-CN.md#安装)。
 
 ## 如何在 OpenCode 中查看估算 API 费用？
 
