@@ -8,8 +8,9 @@ import type { PreparedRuntime, RuntimeSummary } from "../core/runtime.js";
 import { RuntimeMonitor } from "./runtime-monitor.js";
 import type { ContextSources } from "./context/context-sources.js";
 import { contextUsage, requestDetails, summarize, summarizeModels } from "../core/usage.js";
-import type { ContextUsage, ModelCost, RequestDetails, Summary } from "../core/types.js";
-import type { CustomPricing } from "../core/pricing/custom.js";
+import type { ContextUsage, ModelCost, ModelRef, RequestDetails, Summary } from "../core/types.js";
+import { customDiscountStatus } from "../core/pricing/custom.js";
+import type { CustomDiscountStatus, CustomPricing } from "../core/pricing/custom.js";
 
 export interface UsageState {
   status: "loading" | "ready" | "stale" | "unavailable";
@@ -19,6 +20,8 @@ export interface UsageState {
   performance?: PerformanceSummary;
   runtime?: RuntimeSummary;
   model?: string;
+  /** Active model's custom discount state right now, when it has one configured. */
+  discount?: CustomDiscountStatus;
 }
 
 export interface UsageEvent { type: string; data: unknown; id?: string; created?: number }
@@ -37,6 +40,19 @@ const globalEvents = new Set([
   "config.updated", "location.shutdown", "global.disposed",
 ]);
 const runtimeEvents = new Set(["session.step.started", "session.inbox.delivered", "session.retry.scheduled", "session.compaction.started"]);
+
+/** Upper bound for the discount re-check timer (Node's setTimeout limit). */
+const MAX_DISCOUNT_TIMER = 2 ** 31 - 1;
+
+/** Everything that changes what the discount row renders, ignoring resolution time. */
+const discountSignature = (value: CustomDiscountStatus | undefined): string => JSON.stringify([
+  value?.multiplier ?? null,
+  value?.active.map(window => [window.start, window.end, window.days ?? []]),
+  value?.nextAt ?? null,
+  value?.nextMultiplier ?? null,
+  value?.nextActive?.map(window => [window.start, window.end, window.days ?? []]),
+  value?.timezone ?? null,
+]);
 
 /** Owns snapshot refreshes and throttled in-memory performance updates for one mounted view. */
 export class UsageController {
@@ -65,6 +81,8 @@ export class UsageController {
   private preparedRuntime: PreparedRuntime | undefined;
   private running = false;
   private runtimeFresh = false;
+  private activeModel: ModelRef | undefined;
+  private discountTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly source: UsageSource,
@@ -122,9 +140,12 @@ export class UsageController {
     clearTimeout(this.timer);
     clearTimeout(this.retry);
     clearTimeout(this.performanceTimer);
+    clearTimeout(this.discountTimer);
     this.stopRuntime();
     this.timer = undefined;
     this.performanceTimer = undefined;
+    this.discountTimer = undefined;
+    this.activeModel = undefined;
     this.pending = false;
     this.snapshot = undefined;
     this.prepared = undefined;
@@ -170,6 +191,7 @@ export class UsageController {
     clearTimeout(this.timer);
     clearTimeout(this.retry);
     clearTimeout(this.performanceTimer);
+    clearTimeout(this.discountTimer);
     this.stopRuntime();
     this.unsubscribeRuntime();
     this.unsubscribePerformance();
@@ -179,6 +201,49 @@ export class UsageController {
   }
 
   private update(state: UsageState) { this.state = state; this.publish(state); }
+
+  /**
+   * The discount row depends on the wall clock, not on new messages. When the
+   * next factor change is known, re-resolve exactly then so the sidebar does not
+   * keep showing an expired period until the next unrelated event. The timer is
+   * clamped because a far-future boundary can exceed the setTimeout limit.
+   */
+  private scheduleDiscount() {
+    clearTimeout(this.discountTimer);
+    this.discountTimer = undefined;
+    const next = this.state.discount?.nextAt;
+    if (this.disposed || next === undefined) return;
+    const delay = Math.min(MAX_DISCOUNT_TIMER, Math.max(0, next - Date.now()) + 50);
+    this.discountTimer = setTimeout(() => {
+      this.discountTimer = undefined;
+      if (this.disposed || this.state.status !== "ready" || !this.activeModel) return;
+      this.refreshDiscount();
+    }, delay);
+  }
+
+  /** Re-resolve the discount row without reading history or calling the API. */
+  private refreshDiscount() {
+    if (this.disposed || this.state.status !== "ready" || !this.activeModel) return;
+    const custom = this.customPricing?.();
+    const resolved = customDiscountStatus(custom, this.activeModel, Date.now());
+    const next = resolved && (resolved.multiplier !== 1 || resolved.nextAt !== undefined || resolved.active.length)
+      ? resolved : undefined;
+    if (next === undefined) {
+      if (this.state.discount !== undefined) {
+        const { discount: _discount, ...rest } = this.state;
+        this.update(rest);
+      }
+      return;
+    }
+    // Republish only when something visible changed; the timer target always
+    // moves forward even when the rendered line stays identical.
+    if (discountSignature(next) !== discountSignature(this.state.discount)) {
+      this.update({ ...this.state, discount: next });
+    } else {
+      this.state = { ...this.state, discount: next };
+    }
+    this.scheduleDiscount();
+  }
 
   private stopRuntime() { this.stopRuntimeTick?.(); this.stopRuntimeTick = undefined; }
 
@@ -253,15 +318,25 @@ export class UsageController {
         && runtime.milliseconds <= estimated && snapshot.messages.get(snapshot.viewedID)?.has(previousTurn.messageID)) {
         runtime = { ...runtime, estimatedMilliseconds: estimated };
       }
+      const custom = this.customPricing?.();
+      this.activeModel = session.model ?? snapshot.model.ref;
       this.update({
         status: "ready",
-        summary: summarize(messages, snapshot.model.catalog, this.customPricing?.()),
+        summary: summarize(messages, snapshot.model.catalog, custom),
         context: contextUsage(history, snapshot.model.context, revertMessageID),
-        ...(this.detailed ? { details: { request: requestDetails(history, revertMessageID), models: summarizeModels(messages, snapshot.model.catalog, this.customPricing?.()), sessionTitle: session.title } } : {}),
+        ...(this.detailed ? { details: { request: requestDetails(history, revertMessageID), models: summarizeModels(messages, snapshot.model.catalog, custom), sessionTitle: session.title } } : {}),
         performance: this.performance.summaryPrepared(this.prepared, this.sessions),
         runtime,
         model: snapshot.model.label,
+        ...(() => {
+          const active = this.activeModel;
+          if (!active) return {};
+          const discount = customDiscountStatus(custom, active, Date.now());
+          return discount && (discount.multiplier !== 1 || discount.nextAt !== undefined || discount.active.length)
+            ? { discount } : {};
+        })(),
       });
+      this.scheduleDiscount();
       this.refreshRuntime();
       // The server plugin may be absent. An optional RPC must not delay measured usage.
       if (this.detailed && this.source.composition) {

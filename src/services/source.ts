@@ -4,7 +4,7 @@ import { parseContextSources } from "./context/context-sources.js";
 import type { ContextSources } from "./context/context-sources.js";
 import type { ReadActiveSessions } from "./performance-monitor.js";
 import { modelKey } from "../core/usage.js";
-import type { PriceCatalog, UsageMessage } from "../core/types.js";
+import type { PriceCatalog, UsageMessage, ModelRef } from "../core/types.js";
 
 export type Session = Pick<SessionInfo, "id" | "parentID" | "fork" | "model" | "location" | "title" | "revert">
   & Partial<Pick<SessionInfo, "time">>;
@@ -14,6 +14,8 @@ export interface ActiveModel {
   label: string;
   catalog: PriceCatalog;
   context?: number | undefined;
+  /** Exact reference of the active model, used for custom-pricing lookups. */
+  ref?: ModelRef | undefined;
 }
 export interface UsageSource {
   session(id: string, signal: AbortSignal): Promise<Session>;
@@ -53,6 +55,9 @@ export function createSource(client: OpenCodeClient): UsageSource {
         label: model ? `${model.providerID}/${model.id}` : selected ? `${selected.providerID}/${selected.id}` : "Default model",
         catalog,
         context: model?.limit?.context,
+        // Message-recorded model refs carry the variant; the session's selection
+        // is the same reference minus any variant the model does not declare.
+        ...(model ? { ref: { providerID: model.providerID, id: model.id } } : {}),
       };
     },
     async composition(session, signal) {

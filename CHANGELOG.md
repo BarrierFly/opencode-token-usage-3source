@@ -6,6 +6,19 @@ Major features, behavior changes, and fixes are listed in reverse version order.
 
 Price entries reflect the built-in snapshot for that version and do not represent current rates or provider bills. See [README.md](README.md) for current usage and statistics conventions, and the [verification record](docs/verification.md) for historical checks and validation boundaries.
 
+## [0.5.36] - 2026-12-09
+
+### Added
+
+- A `Discount` row in the sidebar and the dialog's Session section shows the active model's current custom factor, the time window(s) it comes from, and the next change, e.g. `22–06 0.5× · next Thu 06 full price`. Detailed mode spells out full `HH:MM` times and percentages. It follows the wall clock with a timer at the next boundary instead of polling history, and is hidden for models without a custom rule.
+- A custom amount changed by a configured factor is followed by its un-discounted amount with a strike-through in the sidebar, Session and By Model rows; subagent one-line summaries use `(orig …)`. The base amount comes from the same schedule, token counts and completeness rules, so a `partial` lens keeps only its priced subtotal, and it is omitted when both amounts render identically.
+
+### Fixed
+
+- `HH:MM` parsing rejected only hours above 24, so `24:30` could turn a cross-midnight window into an all-day match; only `24:00` is accepted now and single-digit hours are normalized to two digits.
+- An invalid message timestamp (`NaN`, `Infinity` or outside the `Date` range) made the timezone formatter throw, failing the whole snapshot and hiding configured prices. It now falls back to the current time.
+- An empty `discountWindows` array was treated as a fallback entry instead of the documented "no windows" form, diverging from schedule semantics.
+
 ## [0.5.35] - 2026-12-09
 
 ### Added

@@ -2,8 +2,10 @@ import type { Plugin } from "@opencode/plugin/tui";
 import { createEffect, createMemo, For, Show } from "solid-js";
 import type { Accessor, JSX } from "solid-js";
 import type { UsageState } from "../../services/controller.js";
-import { formatStatus, usageRows } from "../presentation.js";
+import type { Costs } from "../../core/types.js";
+import { formatDiscountStatus, formatStatus, usageRows } from "../presentation.js";
 import { createClickHandlers, createHover } from "./click.js";
+import { CostTriple } from "./CostTriple.js";
 import { createMotionClock, createRollingValues } from "../motion-solid.js";
 
 /**
@@ -18,7 +20,7 @@ const PERCENT_SCALE = 10;
 type Field =
   | "steps" | "calls"
   | "input" | "output" | "reasoning" | "cacheRead" | "cacheWrite" | "total"
-  | "cacheRateMilli" | "costOpenMicros" | "costBuiltinMicros" | "costCustomMicros"
+  | "cacheRateMilli" | "costOpenMicros" | "costBuiltinMicros" | "costCustomMicros" | "costCustomOriginalMicros"
   | "contextUsed" | "contextLimit" | "contextPercentTenths";
 
 function UsageRow(props: {
@@ -26,6 +28,7 @@ function UsageRow(props: {
   index: Accessor<number>;
   performanceStart: Accessor<number>;
   rows: Accessor<readonly (readonly [string, string])[]>;
+  costs: Accessor<Costs | undefined>;
   theme: Plugin.Context["theme"];
 }): JSX.Element {
   const value = createMemo(() => props.rows().find(([label]) => label === props.label)?.[1] ?? "");
@@ -37,7 +40,13 @@ function UsageRow(props: {
       marginTop={props.index() === props.performanceStart() ? 1 : 0}
     >
       <text fg={props.theme.text.muted}>{props.label}</text>
-      <text fg={props.theme.text.muted}>{value()}</text>
+      {/* The cost row renders struck/unstruck spans, so it keeps its own node
+          instead of the plain-text row value. */}
+      <Show when={props.label === "Est. Cost" && props.costs()} fallback={
+        <text fg={props.theme.text.muted}>{value()}</text>
+      }>
+        {(costs) => <text fg={props.theme.text.muted}><CostTriple costs={costs()} /></text>}
+      </Show>
     </box>
   );
 }
@@ -81,6 +90,8 @@ export function UsageView(props: {
       costOpenMicros: Math.round(summary.costs.opencode.cost * COST_SCALE),
       costBuiltinMicros: Math.round(summary.costs.builtin.cost * COST_SCALE),
       costCustomMicros: Math.round(summary.costs.custom.cost * COST_SCALE),
+      ...(summary.costs.customOriginal === undefined ? {}
+        : { costCustomOriginalMicros: Math.round(summary.costs.customOriginal * COST_SCALE) }),
       ...(context ? {
         contextUsed: context.used,
         contextLimit: context.limit,
@@ -128,6 +139,10 @@ export function UsageView(props: {
           builtin: { cost: micros("costBuiltinMicros", "builtin"), status: summary.costs.builtin.status },
           custom: { cost: micros("costCustomMicros", "custom"), status: summary.costs.custom.status },
           template: summary.costs.template,
+          // The original price is displayed next to the rolling discounted
+          // amount; its tween keeps both values in step during the roll.
+          ...(summary.costs.customOriginal === undefined || values.costCustomOriginalMicros === undefined ? {}
+            : { customOriginal: values.costCustomOriginalMicros / COST_SCALE }),
         },
       },
       context: context ? {
@@ -140,8 +155,10 @@ export function UsageView(props: {
 
   const rows = createMemo(() => {
     const current = animated();
-    return usageRows(current?.summary, current?.context, props.state().performance, props.state().runtime);
+    return usageRows(current?.summary, current?.context, props.state().performance, props.state().runtime,
+      formatDiscountStatus(props.state().discount, props.state().discount?.at, false));
   });
+  const animatedCosts = createMemo(() => animated()?.summary.costs);
   // For keys these stable label strings, so animation frames update the same
   // row components instead of recreating them from freshly built tuples.
   const rowLabels = createMemo(() => rows().map(([label]) => label));
@@ -168,6 +185,7 @@ export function UsageView(props: {
           index={index}
           performanceStart={performanceStart}
           rows={rows}
+          costs={animatedCosts}
           theme={props.context.theme}
         />
       )}</For>

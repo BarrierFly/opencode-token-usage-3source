@@ -70,7 +70,7 @@ export interface CustomPricing {
 export const DEFAULT_CUSTOM_TEMPLATE = "$0.00";
 
 const finiteNonNegative = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? (value === 0 ? 0 : value) : undefined;
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -103,12 +103,18 @@ const readMultiplier = (source: Record<string, unknown>): number | undefined =>
 
 const CLOCK = /^(\d{1,2}):(\d{2})$/;
 
+/**
+ * `HH:MM`, normalized to two-digit hours. `24:00` is the only valid hour-24
+ * value; `24:30` would otherwise push a same-day window past the end of the
+ * day and turn a cross-midnight rule into an all-day match.
+ */
 function parseClock(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const match = CLOCK.exec(value.trim());
   if (!match) return undefined;
   const hour = Number(match[1]), minute = Number(match[2]);
-  return hour <= 24 && minute <= 59 ? value.trim() : undefined;
+  if (minute > 59 || hour > 24 || (hour === 24 && minute !== 0)) return undefined;
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
 function parseDays(value: unknown): number[] | undefined {
@@ -169,7 +175,8 @@ function parseRule(value: unknown): CustomModelRule | undefined {
 /** Shared by provider and model levels: `discount` plus an optional `discountWindows` list. */
 function parseDiscountWindows(source: Record<string, unknown>): readonly CustomDiscountWindow[] | undefined {
   const raw = source.discountWindows ?? source.discounts;
-  const entries = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
+  if (raw === undefined) return undefined;
+  const entries = Array.isArray(raw) ? raw : [raw];
   const parsed = entries.map(parseDiscountWindow).filter((entry): entry is CustomDiscountWindow => entry !== undefined);
   return parsed.length ? parsed : undefined;
 }
@@ -179,6 +186,9 @@ function parseDiscountWindow(value: unknown): CustomDiscountWindow | undefined {
   if (!source) return undefined;
   const discount = readMultiplier(source);
   if (discount === undefined) return undefined;
+  // As with schedules, a window list whose entries all fail to parse collapses
+  // to the documented fallback form (an entry without windows). Misconfigured
+  // fields are dropped individually rather than guessed.
   const windows = Array.isArray(source.windows)
     ? source.windows.map(parseWindow).filter((window): window is CustomWindow => window !== undefined)
     : [parseWindow(source)].filter((window): window is CustomWindow => window !== undefined);
@@ -247,7 +257,7 @@ function formatter(timezone: string | undefined): Intl.DateTimeFormat | undefine
   if (cached) return cached;
   try {
     const created = new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone, hour12: false,
+      timeZone: timezone, hourCycle: "h23",
       year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
     });
     formatters.set(timezone, created);
@@ -258,19 +268,70 @@ function formatter(timezone: string | undefined): Intl.DateTimeFormat | undefine
   }
 }
 
-interface LocalTime { minute: number; weekday: number }
+interface CalendarDate { year: number; month: number; day: number }
+
+/** Local wall-clock date, minute-of-day and ISO weekday at `timestamp`. */
+export interface LocalTime extends CalendarDate { minute: number; weekday: number }
+
+const weekdayOf = (date: CalendarDate) =>
+  ((new Date(Date.UTC(date.year, date.month - 1, date.day)).getUTCDay() + 6) % 7) + 1;
+
+const shiftDate = (date: CalendarDate, days: number): CalendarDate => {
+  const shifted = new Date(Date.UTC(date.year, date.month - 1, date.day + days));
+  return { year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1, day: shifted.getUTCDate() };
+};
 
 /** Minute-of-day and ISO weekday at `timestamp`, in the configured or system timezone. */
 export function localTime(timestamp: number, timezone?: string): LocalTime {
-  const date = new Date(timestamp);
+  const instant = Number.isFinite(timestamp) ? timestamp : Date.now();
+  const date = new Date(instant);
+  // An out-of-range timestamp is not a usable clock reading; fall back to the
+  // current time instead of letting Intl throw and hide configured prices.
+  if (!Number.isFinite(date.getTime())) return localTime(Date.now(), timezone);
   const format = formatter(timezone);
-  if (!format) return { minute: date.getHours() * 60 + date.getMinutes(), weekday: ((date.getDay() + 6) % 7) + 1 };
+  if (!format) {
+    return {
+      year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate(),
+      minute: date.getHours() * 60 + date.getMinutes(), weekday: ((date.getDay() + 6) % 7) + 1,
+    };
+  }
   const parts = Object.fromEntries(format.formatToParts(date).map(part => [part.type, part.value]));
-  let hour = Number(parts.hour);
+  const hour = Number(parts.hour) % 24;
   const minute = Number(parts.minute);
-  if (hour === 24) hour = 0;
-  const weekday = ((new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day))).getUTCDay() + 6) % 7) + 1;
-  return { minute: hour * 60 + minute, weekday };
+  const value: LocalTime = {
+    year: Number(parts.year), month: Number(parts.month), day: Number(parts.day),
+    minute: hour * 60 + minute, weekday: 1,
+  };
+  value.weekday = weekdayOf(value);
+  return value;
+}
+
+/** Wall-clock offset of `timezone` at `timestamp`, in milliseconds; undefined for an unknown zone. */
+function zoneOffset(timezone: string | undefined, timestamp: number): number | undefined {
+  const format = formatter(timezone);
+  if (!format) return undefined;
+  const whole = Math.floor(timestamp / 60_000) * 60_000;
+  const parts = Object.fromEntries(format.formatToParts(new Date(whole)).map(part => [part.type, part.value]));
+  const hour = Number(parts.hour) % 24;
+  return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), hour, Number(parts.minute)) - whole;
+}
+
+/**
+ * Epoch milliseconds for a local wall-clock time. Minute-of-day values at or
+ * above 1440 roll into the following day. The offset is resolved twice so a
+ * boundary on a daylight-saving transition still lands on the right instant.
+ */
+function localEpoch(timezone: string | undefined, date: CalendarDate, minuteOfDay: number): number {
+  const shift = Math.floor(minuteOfDay / WEEKDAY_MINUTES);
+  const minute = minuteOfDay - shift * WEEKDAY_MINUTES;
+  const shifted = shiftDate(date, shift);
+  const hour = Math.floor(minute / 60), rest = minute % 60;
+  const utc = Date.UTC(shifted.year, shifted.month - 1, shifted.day, hour, rest);
+  const offset = zoneOffset(timezone, utc);
+  if (offset === undefined) return new Date(shifted.year, shifted.month - 1, shifted.day, hour, rest).getTime();
+  const first = utc - offset;
+  const refined = zoneOffset(timezone, first);
+  return refined === undefined ? first : utc - refined;
 }
 
 const WEEKDAY_MINUTES = 24 * 60;
@@ -307,11 +368,13 @@ function matchSchedule(rule: CustomModelRule, time: LocalTime): CustomSchedule |
 }
 
 /** The first matching discount window wins; an entry without windows is the fallback. */
-function matchDiscount(entries: readonly CustomDiscountWindow[], time: LocalTime): number | undefined {
-  let fallback: number | undefined;
+function matchDiscountEntry(
+  entries: readonly CustomDiscountWindow[], time: LocalTime,
+): CustomDiscountWindow | undefined {
+  let fallback: CustomDiscountWindow | undefined;
   for (const entry of entries) {
-    if (!entry.windows?.length) { fallback ??= entry.discount; continue; }
-    if (entry.windows.some(window => windowMatch(window, time))) return entry.discount;
+    if (!entry.windows?.length) { fallback ??= entry; continue; }
+    if (entry.windows.some(window => windowMatch(window, time))) return entry;
   }
   return fallback;
 }
@@ -319,6 +382,8 @@ function matchDiscount(entries: readonly CustomDiscountWindow[], time: LocalTime
 /** Resolved custom rule for one message: absolute per-1M prices plus the display template. */
 export interface CustomQuote {
   prices: readonly Price[];
+  /** The schedule's own rates before any factor is applied. */
+  basePrices: readonly Price[];
   template: string;
   /** Product of every applied factor; 1 when no discount or markup matched. */
   multiplier: number;
@@ -362,16 +427,11 @@ function providerRule(config: CustomPricing | undefined, model: ModelRef): Custo
  * makes the call free.
  */
 function discountMultiplier(
-  config: CustomPricing | undefined, model: ModelRef, rule: CustomModelRule | undefined, time: LocalTime,
+  config: CustomPricing | undefined, model: ModelRef, time: LocalTime,
 ): number {
-  const provider = providerRule(config, model);
-  let multiplier = provider?.discount ?? 1;
-  const providerWindow = provider?.discountWindows ? matchDiscount(provider.discountWindows, time) : undefined;
-  if (providerWindow !== undefined) multiplier *= providerWindow;
-  multiplier *= rule?.discount ?? 1;
-  const modelWindow = rule?.discountWindows ? matchDiscount(rule.discountWindows, time) : undefined;
-  if (modelWindow !== undefined) multiplier *= modelWindow;
-  return multiplier;
+  // The same resolver feeds the status display, so the amount a call is charged
+  // and the factor shown next to it can never diverge.
+  return discountState(config, model, time).multiplier;
 }
 
 /** The display template a model's custom lens uses when no schedule is active. */
@@ -386,11 +446,11 @@ export function customQuote(config: CustomPricing | undefined, model: ModelRef, 
   const time = localTime(createdAt ?? Date.now(), config.timezone);
   const schedule = matchSchedule(rule, time);
   if (!schedule) return undefined;
-  const multiplier = discountMultiplier(config, model, rule, time);
-  const scale = (rate: number | undefined) => rate === undefined ? undefined : rate * multiplier;
+  const multiplier = discountMultiplier(config, model, time);
+  const scale = (rate: number | undefined, factor: number) => rate === undefined ? undefined : rate * factor;
   const rates = schedule.prices;
-  const input = scale(rates.input), output = scale(rates.output);
-  const cacheRead = scale(rates.cacheRead), cacheWrite = scale(rates.cacheWrite);
+  const input = scale(rates.input, multiplier), output = scale(rates.output, multiplier);
+  const cacheRead = scale(rates.cacheRead, multiplier), cacheWrite = scale(rates.cacheWrite, multiplier);
   const price: Price = {
     ...(input === undefined ? {} : { input }),
     ...(output === undefined ? {} : { output }),
@@ -398,7 +458,20 @@ export function customQuote(config: CustomPricing | undefined, model: ModelRef, 
       : { cache: { ...(cacheRead === undefined ? {} : { read: cacheRead }),
         ...(cacheWrite === undefined ? {} : { write: cacheWrite }) } }),
   };
-  return { prices: [price], template: schedule.template ?? rule.template ?? config.template ?? DEFAULT_CUSTOM_TEMPLATE, multiplier };
+  return {
+    prices: [price],
+    // Base rates are the schedule's own numbers, which let a view show the
+    // pre-discount price next to the discounted one without re-reading config.
+    basePrices: [{
+      ...(rates.input === undefined ? {} : { input: rates.input }),
+      ...(rates.output === undefined ? {} : { output: rates.output }),
+      ...(rates.cacheRead === undefined && rates.cacheWrite === undefined ? {}
+        : { cache: { ...(rates.cacheRead === undefined ? {} : { read: rates.cacheRead }),
+          ...(rates.cacheWrite === undefined ? {} : { write: rates.cacheWrite }) } }),
+    }],
+    template: schedule.template ?? rule.template ?? config.template ?? DEFAULT_CUSTOM_TEMPLATE,
+    multiplier,
+  };
 }
 
 export interface ParsedTemplate {
@@ -406,6 +479,174 @@ export interface ParsedTemplate {
   suffix: string;
   /** Decimal places read from the template's sample number, 0–6. */
   decimals: number;
+}
+
+// ---------------------------------------------------------------------------
+// Discount status
+// ---------------------------------------------------------------------------
+
+/** A configured discount window as matched at one instant, for display. */
+export interface CustomDiscountWindowView {
+  /** Normalized `HH:MM`, defaulting to the window's effective start. */
+  start: string;
+  /** Normalized `HH:MM`, defaulting to `24:00` when the window has no end. */
+  end: string;
+  days?: readonly number[];
+}
+
+/**
+ * Discount state for one model at one instant. Only meaningful when the model
+ * has a custom rule with a non-neutral factor or at least one configured
+ * window; otherwise the caller gets `undefined` and hides the row.
+ */
+export interface CustomDiscountStatus {
+  /** Instant this status was resolved at (epoch ms). */
+  at: number;
+  /** Product of the four levels at `now`; `1` when nothing applies. */
+  multiplier: number;
+  /** Time windows contributing to the current factor (empty for always-on factors). */
+  active: readonly CustomDiscountWindowView[];
+  /** Next instant (epoch ms) at which the combined factor changes. */
+  nextAt?: number;
+  nextMultiplier?: number;
+  /** Windows contributing to the factor at `nextAt`; empty when the discount expires. */
+  nextActive?: readonly CustomDiscountWindowView[];
+  /** IANA timezone used for matching; the same zone should format these instants. */
+  timezone?: string;
+}
+
+const MAX_BOUNDARY_DAYS = 9;
+
+const windowView = (value: CustomWindow): CustomDiscountWindowView => ({
+  start: value.start ?? "00:00",
+  end: value.end ?? "24:00",
+  ...(value.days?.length ? { days: value.days } : {}),
+});
+
+/**
+ * One level's windowed contribution: the factor of the first matching entry,
+ * or of the entry without windows when it is the fallback. A level with no
+ * matching entry contributes 1. `windows` lists every configured window so
+ * callers can enumerate future boundaries.
+ */
+function levelState(
+  entries: readonly CustomDiscountWindow[] | undefined,
+  time: LocalTime,
+): { factor: number; active: CustomDiscountWindowView[]; windows: CustomWindow[] } {
+  const windows: CustomWindow[] = [];
+  for (const entry of entries ?? []) {
+    if (entry.windows?.length) windows.push(...entry.windows);
+  }
+  const matched = matchDiscountEntry(entries ?? [], time);
+  const factor = matched === undefined ? 1 : matched.discount;
+  // The matched entry is either a windowed one (its open windows are the
+  // current period) or the entry without windows (no period to show).
+  const active = matched?.windows?.length
+    ? matched.windows.filter(window => windowMatch(window, time)).map(windowView)
+    : [];
+  return { factor, active, windows };
+}
+
+/**
+ * Combined factor of the four levels plus the windows open right now.
+ */
+function discountState(
+  config: CustomPricing | undefined, model: ModelRef, time: LocalTime,
+): { multiplier: number; active: CustomDiscountWindowView[]; windows: CustomWindow[] } {
+  const provider = providerRule(config, model);
+  const rule = customRule(config, model);
+  const providerState = levelState(provider?.discountWindows, time);
+  const modelState = levelState(rule?.discountWindows, time);
+  // As in `discountMultiplier`, an always-on factor multiplies independently of
+  // the window factor; a missing always-on level is 1.
+  const multiplier = (provider?.discount ?? 1) * providerState.factor * (rule?.discount ?? 1) * modelState.factor;
+  return {
+    multiplier,
+    active: [...providerState.active, ...modelState.active],
+    windows: [...providerState.windows, ...modelState.windows],
+  };
+}
+
+/** Every configured window boundary minute, with its owning windows resolved per day. */
+function boundaryMinutes(windows: readonly CustomWindow[]): number[] {
+  const minutes = new Set<number>();
+  for (const window of windows) {
+    minutes.add(window.start === undefined ? 0 : clockMinutes(window.start));
+    minutes.add(window.end === undefined ? WEEKDAY_MINUTES : clockMinutes(window.end));
+  }
+  return [...minutes].sort((a, b) => a - b);
+}
+
+/**
+ * Two resolved states render the same discount row. A neutral factor always
+ * renders as `full` regardless of which (offsetting or no-op) windows are open,
+ * so only a non-neutral factor needs its windows compared.
+ */
+function sameDiscountState(left: ReturnType<typeof discountState>, right: ReturnType<typeof discountState>): boolean {
+  if (Math.abs(left.multiplier - right.multiplier) > 1e-12) return false;
+  if (Math.abs(left.multiplier - 1) <= 1e-12) return true;
+  if (left.active.length !== right.active.length) return false;
+  return left.active.every((window, index) => {
+    const other = right.active[index]!;
+    return window.start === other.start && window.end === other.end
+      && (window.days ?? []).join(",") === (other.days ?? []).join(",");
+  });
+}
+
+/**
+ * Next instant at which the rendered discount state changes: either the factor
+ * changes or the open period does (adjacent equal-factor windows still change
+ * the displayed range).
+ */
+function nextDiscountChange(
+  config: CustomPricing | undefined, model: ModelRef, now: number,
+): { at: number; state: ReturnType<typeof discountState> } | undefined {
+  const time = localTime(now, config?.timezone);
+  const state = discountState(config, model, time);
+  const minutes = boundaryMinutes(state.windows);
+  if (!minutes.length) return undefined;
+  const candidates: number[] = [];
+  for (let offset = -1; offset <= MAX_BOUNDARY_DAYS; offset++) {
+    const date = shiftDate(time, offset);
+    for (const minute of minutes) candidates.push(localEpoch(config?.timezone, date, minute));
+  }
+  candidates.sort((a, b) => a - b);
+  const seen = new Set<number>();
+  for (const instant of candidates) {
+    if (instant <= now || seen.has(instant)) continue;
+    seen.add(instant);
+    const next = discountState(config, model, localTime(instant, config?.timezone));
+    if (!sameDiscountState(next, state)) return { at: instant, state: next };
+  }
+  return undefined;
+}
+
+/**
+ * Current discount period and factor for a model, plus the next change. The
+ * caller supplies `now` so tests and refreshes are deterministic. Returns
+ * `undefined` when the model has no custom rule at all; a rule without any
+ * effective factor still reports `multiplier: 1` so callers can decide.
+ */
+export function customDiscountStatus(
+  config: CustomPricing | undefined, model: ModelRef, now = Date.now(),
+): CustomDiscountStatus | undefined {
+  // A provider factor scales only a call that a model rule already prices, so
+  // the status belongs to models with a matching custom rule.
+  if (!config || !customRule(config, model)) return undefined;
+  const time = localTime(now, config.timezone);
+  const state = discountState(config, model, time);
+  const next = nextDiscountChange(config, model, now);
+  return {
+    at: now,
+    multiplier: state.multiplier,
+    active: state.active,
+    ...(config.timezone === undefined ? {} : { timezone: config.timezone }),
+    ...(next === undefined ? {} : {
+      nextAt: next.at,
+      nextMultiplier: next.state.multiplier,
+      nextActive: next.state.active,
+    }),
+  };
 }
 
 /**

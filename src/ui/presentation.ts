@@ -1,7 +1,8 @@
 import type { PerformanceSummary } from "../core/performance.js";
 import type { RuntimeSummary } from "../core/runtime.js";
 import { costsPartial, incoming } from "../core/usage.js";
-import { formatCustomAmount } from "../core/pricing/custom.js";
+import { formatCustomAmount, localTime } from "../core/pricing/custom.js";
+import type { CustomDiscountStatus, CustomDiscountWindowView } from "../core/pricing/custom.js";
 import type { AppliedRates, ContextUsage, Costs, RequestDetails, Summary } from "../core/types.js";
 import { sourceLabels } from "../services/context/context-sources.js";
 import type { ContextSources } from "../services/context/context-sources.js";
@@ -81,6 +82,62 @@ export function formatLensCosts(costs: Costs): string {
   return `${formatDollarLens(costs.opencode.cost, costs.opencode.status)}/${formatDollarLens(costs.builtin.cost, costs.builtin.status)}/${custom}`;
 }
 
+/** Discounted custom amount plus its pre-discount amount, e.g. `￥8.00 ￥10.00`. */
+export interface CostAmountSegment {
+  text: string;
+  /** Render with a strike-through: this is the price without the factor. */
+  original?: boolean;
+}
+
+/**
+ * Splits the cost triple into display segments. The custom lens can carry a
+ * pre-discount amount, which the caller renders with a strike-through right
+ * after the charged amount. The two USD lenses never have discounts.
+ */
+/**
+ * Splits the cost triple into display segments. The custom lens can carry a
+ * pre-factor amount, rendered right after the charged amount. It is struck
+ * through whenever the factor changed the price, so the billed amount reads
+ * first and the base amount stays visible next to it.
+ */
+export function costAmountSegments(costs: Costs): readonly CostAmountSegment[] {
+  // An empty session (no billable call in any lens) has nothing to price.
+  if (costs.opencode.status === "empty" && costs.builtin.status === "empty" && costs.custom.status === "empty") {
+    return [{ text: "—" }];
+  }
+  const dollars = `${formatDollarLens(costs.opencode.cost, costs.opencode.status)}/${formatDollarLens(costs.builtin.cost, costs.builtin.status)}/`;
+  const charged = formatCustomAmount(costs.template, costs.custom.status === "unavailable" ? undefined : costs.custom.cost);
+  const original = costs.custom.status === "unavailable" ? undefined : costs.customOriginal;
+  if (original === undefined) return [{ text: `${dollars}${charged}` }];
+  const base = formatCustomAmount(costs.template, original);
+  // Both amounts can round to the same visible string (for example two values
+  // below the display precision). Repeating it would suggest a discount that
+  // the configured precision cannot show, so keep the single amount.
+  if (base === charged) return [{ text: `${dollars}${charged}` }];
+  return [
+    { text: `${dollars}${charged} ` },
+    { text: base, original: true },
+  ];
+}
+
+/**
+ * Plain-text form for one-line summaries that cannot render a strike-through:
+ * the pre-factor amount is appended as `(orig …)` when the formatted amounts
+ * differ, so a rounding-identical repeat is omitted.
+ */
+export function formatCostsWithOriginal(costs: Costs): string {
+  const lens = [costs.opencode, costs.builtin, costs.custom];
+  if (lens.every(value => value.status === "empty")) return "—";
+  const base = costAmountSegments(costs);
+  // When the segments collapsed to one (no distinct base amount), the plain
+  // text is exactly that segment. The charged segment carries a trailing space
+  // for the struck amount, which the `(orig …)` form replaces.
+  const original = base[1]?.text;
+  const charged = base[0]!.text.trimEnd();
+  const marker = original === undefined ? "" : ` (orig ${original})`;
+  return `${charged}${marker}${costsPartial(costs) ? " · partial" : ""}`;
+}
+
 /** The three-lens string, or `—` when no lens had any billable call to show. */
 export function formatCosts(costs: Costs): string {
   const lens = [costs.opencode, costs.builtin, costs.custom];
@@ -115,6 +172,98 @@ export function formatDiscount(multiplier: number | undefined): string | undefin
   const percent = Math.round(Math.abs(1 - multiplier) * 10_000) / 100;
   const label = `${percent.toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
   return multiplier < 1 ? `${factor}× (${label} off)` : `${factor}× (${label} markup)`;
+}
+
+const WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+
+/** `Mon–Fri`, `Mon, Wed`, `daily`; undefined when every day is covered. */
+export function formatWeekdays(days: readonly number[]): string | undefined {
+  const values = [...new Set(days)].sort((a, b) => a - b);
+  if (values.length === 0 || values.length === 7) return undefined;
+  const parts: string[] = [];
+  for (let index = 0; index < values.length;) {
+    let end = index;
+    while (end + 1 < values.length && values[end + 1] === values[end]! + 1) end++;
+    const first = WEEKDAY_NAMES[values[index]! - 1], last = WEEKDAY_NAMES[values[end]! - 1];
+    parts.push(end > index ? `${first}–${last}` : first!);
+    index = end + 1;
+  }
+  return parts.join(", ");
+}
+
+/** Compact clock: whole hours keep two digits (`06`), minutes are preserved (`06:15`). */
+const compactClock = (value: string) => value.endsWith(":00") ? value.slice(0, 2) : value;
+
+/** `Fri 22:00–06:00`; compact drops whole hours (`Fri 22–06`). */
+export function formatDiscountWindow(window: CustomDiscountWindowView, detailed: boolean): string {
+  const clock = detailed ? `${window.start}–${window.end}` : `${compactClock(window.start)}–${compactClock(window.end)}`;
+  // For a cross-midnight window the weekday list names the opening day, so the
+  // day belongs in front of the clock range.
+  const days = window.days?.length ? formatWeekdays(window.days) : undefined;
+  return days ? `${days} ${clock}` : clock;
+}
+
+const factorText = (multiplier: number) =>
+  `${multiplier.toLocaleString("en-US", { maximumFractionDigits: 4 })}×`;
+
+/** `0.5×` in both modes; detailed mode adds `(50% off)` or `(full price)`. */
+function describeFactor(multiplier: number, detailed: boolean): string {
+  if (!detailed) return factorText(multiplier);
+  return formatDiscount(multiplier) ?? `${factorText(multiplier)} (full price)`;
+}
+
+const clockOf = (minute: number, detailed: boolean) => {
+  const hour = Math.floor(minute / 60), rest = minute % 60;
+  const value = `${String(hour).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
+  return detailed ? value : compactClock(value);
+};
+
+/**
+ * One line for the custom discount state: the active period and combined
+ * factor, followed by when the factor next changes. A session with no
+ * effective discount and no upcoming change returns `undefined`, so the row is
+ * hidden. The active period comes from the matched windows; an always-on
+ * factor has no period and is labelled `always-on`.
+ */
+export function formatDiscountStatus(
+  status: CustomDiscountStatus | undefined, now = Date.now(), detailed = false,
+): string | undefined {
+  if (!status) return undefined;
+  const current = status.multiplier;
+  const currentWindows = status.active.map(window => formatDiscountWindow(window, detailed));
+  // A neutral factor is the full price. With no period shown the factor comes
+  // from always-on levels, which the prefix names so the row is not mistaken
+  // for an expired window.
+  const currentPart = current === 1
+    ? (detailed ? "full price" : "full")
+    : currentWindows.length
+      ? `${currentWindows.join(" + ")} ${describeFactor(current, detailed)}`
+      : `always-on ${describeFactor(current, detailed)}`;
+
+  let nextPart: string | undefined;
+  if (status.nextAt !== undefined) {
+    const at = status.nextAt;
+    const local = localTime(at, status.timezone);
+    const today = localTime(now, status.timezone);
+    const sameDay = local.year === today.year && local.month === today.month && local.day === today.day;
+    const factor = status.nextMultiplier ?? 1;
+    // The upcoming period is worth showing, not just its start: `next
+    // 22:00–06:00 0.5×` explains the change, while an expiring discount ends
+    // with `full price`. A weekday-limited window already names its opening
+    // day, so the instant's weekday is only needed for a bare clock time.
+    const windows = status.nextActive ?? [];
+    const period = windows.length
+      ? windows.map(window => formatDiscountWindow(window, detailed)).join(" + ")
+      : `${sameDay ? "" : `${WEEKDAY_NAMES[local.weekday - 1]} `}${clockOf(local.minute, detailed)}`;
+    nextPart = factor === 1
+      ? `next ${period} full price`
+      : `next ${period} ${describeFactor(factor, detailed)}`;
+  }
+
+  // A neutral factor with nothing scheduled has no row. `full` is only shown
+  // when a scheduled change is what the row is explaining.
+  if (current === 1 && !currentWindows.length && nextPart === undefined) return undefined;
+  return nextPart ? `${currentPart} · ${nextPart}` : currentPart;
 }
 
 export function rateRows(value: AppliedRates): readonly (readonly [string, string])[] {
@@ -178,7 +327,11 @@ export function formatTps(performance?: PerformanceSummary): string | undefined 
   return `${performance?.tpsEstimated ? "~" : ""}${tps > 0 && tps < 0.1 ? "<0.1" : Math.max(0, tps).toFixed(1)} tok/s`;
 }
 
-export function usageRows(summary?: Summary, context?: ContextUsage, performance?: PerformanceSummary, runtime?: RuntimeSummary): readonly (readonly [string, string])[] {
+export function usageRows(
+  summary?: Summary, context?: ContextUsage, performance?: PerformanceSummary, runtime?: RuntimeSummary,
+  /** Pre-formatted custom discount line, shown after Est. Cost and before performance rows. */
+  discount?: string | undefined,
+): readonly (readonly [string, string])[] {
   const t = summary?.tokens;
   const number = (value?: number) => value === undefined ? "—" : formatTokens(value);
   const rows: Array<readonly [string, string]> = [];
@@ -194,7 +347,10 @@ export function usageRows(summary?: Summary, context?: ContextUsage, performance
     ["Total", number(summary?.total)],
   );
   // Hidden only when every lens has nothing to show (an empty session).
-  if (summary && (summary.calls > 0)) rows.push(["Est. Cost", formatCosts(summary.costs)]);
+  if (summary && (summary.calls > 0)) rows.push(["Est. Cost", formatCostsWithOriginal(summary.costs)]);
+  // The discount period is a property of the active model, not of priced calls,
+  // so it stays visible even before the first call in a fresh session.
+  if (discount !== undefined) rows.push(["Discount", discount]);
   const tps = formatTps(performance);
   if (tps !== undefined) rows.push(["TPS", tps]);
   if (performance?.ttft !== undefined && Number.isFinite(performance.ttft)) {

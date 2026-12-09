@@ -90,6 +90,12 @@ export interface Costs {
   custom: CostLens;
   /** Custom-lens template; `{amount}` is replaced by the formatted number. */
   template: string;
+  /**
+   * Pre-discount custom-lens total, present only when at least one priced call
+   * had a factor other than 1 and the aggregate actually differs from `custom`.
+   * The other lenses have no discounts, so they never carry this field.
+   */
+  customOriginal?: number;
 }
 
 export interface Summary {

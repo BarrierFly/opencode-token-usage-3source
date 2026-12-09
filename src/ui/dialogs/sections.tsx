@@ -3,7 +3,8 @@ import { For, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import type { ContextUsage, ModelCost, PriceLens, RequestDetails, Summary } from "../../core/types.js";
 import { priceLenses } from "../../core/types.js";
-import { bar, breakdownRows, countLabel, formatCompact, formatCosts, formatDiscount, formatRateTier, rateRows, requestRows, summaryRows } from "../presentation.js";
+import { bar, breakdownRows, countLabel, formatCompact, formatCostsWithOriginal, formatDiscount, formatRateTier, rateRows, requestRows, summaryRows } from "../presentation.js";
+import { CostTriple } from "../components/CostTriple.js";
 import type { ContextSources } from "../../services/context/context-sources.js";
 
 type Theme = Plugin.Context["theme"]["text"];
@@ -116,6 +117,7 @@ export function SessionSection(props: {
   theme: () => Theme;
   summary: () => Summary | undefined;
   runtime: () => string | undefined;
+  discount: () => string | undefined;
   detailed: () => boolean;
 }): JSX.Element {
   return (
@@ -125,18 +127,26 @@ export function SessionSection(props: {
         {(summary) => (
           <Show when={props.detailed()} fallback={
             <text fg={props.theme().base} wrapMode="word">
-              {countLabel(summary().steps, "step")} · {countLabel(summary().calls, "call")} · {formatCompact(summary().total)} tokens · {(summary().cacheRate * 100).toFixed(1)}% cached · {formatCosts(summary().costs)}
+              {countLabel(summary().steps, "step")} · {countLabel(summary().calls, "call")} · {formatCompact(summary().total)} tokens · {(summary().cacheRate * 100).toFixed(1)}% cached · {formatCostsWithOriginal(summary().costs)}
             </text>
           }>
             <For each={summaryRows(summary())}>{([label, value]) => (
               <box flexDirection="row" justifyContent="space-between" gap={2}>
                 <text fg={props.theme().muted} flexShrink={0}>{label}</text>
-                <text fg={props.theme().base}>{value}</text>
+                <Show when={label === "Est. Cost"} fallback={<text fg={props.theme().base}>{value}</text>}>
+                  <text fg={props.theme().base}><CostTriple costs={summary().costs} /></text>
+                </Show>
               </box>
             )}</For>
           </Show>
         )}
       </Show>
+      <Show when={props.discount()}>{(value) => (
+        <box flexDirection="row" justifyContent="space-between" gap={2}>
+          <text fg={props.theme().muted} flexShrink={0}>Discount</text>
+          <text fg={props.theme().base} wrapMode="word" minWidth={0}>{value()}</text>
+        </box>
+      )}</Show>
       <Show when={props.runtime()}>{(time) => (
         <box flexDirection="row" justifyContent="space-between" gap={2}>
           <text fg={props.theme().muted} wrapMode="word" minWidth={0}>Run Time (this session)</text>
@@ -158,14 +168,14 @@ export function ByModelSection(props: {
     <box>
       <text fg={props.theme().base}><b>By Model</b></text>
       <Show when={props.detailed() && props.models().length}>
-        <text fg={props.theme().muted} wrapMode="word">Est. Cost order: OpenCode / built-in snapshot / custom · rates are per 1M text tokens · incoming = Input + Cache Read + Cache Write · custom rates include configured discounts</text>
+        <text fg={props.theme().muted} wrapMode="word">Est. Cost order: OpenCode / built-in snapshot / custom · rates are per 1M text tokens · incoming = Input + Cache Read + Cache Write · custom rates include configured discounts · a struck amount after the custom total is its pre-discount price</text>
       </Show>
       <Show when={props.models().length} fallback={<text fg={props.theme().muted}>No model usage yet</text>}>
         <For each={props.models()}>{(model) => (
           <box>
             <box flexDirection="row" justifyContent="space-between" gap={2}>
               <text fg={props.theme().base} wrapMode="word" minWidth={0} flexGrow={1}>{model.model}</text>
-              <text fg={props.theme().base} flexShrink={0}>{formatCosts(model.costs)}</text>
+              <text fg={props.theme().base} flexShrink={0}><CostTriple costs={model.costs} /></text>
             </box>
             <text fg={props.theme().muted}>{props.number(model.tokens)} tokens · {countLabel(model.calls, "call")}</text>
             <Show when={!props.detailed() && model.unpriced.custom > 0}>

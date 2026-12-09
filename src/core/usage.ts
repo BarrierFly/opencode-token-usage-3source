@@ -44,6 +44,8 @@ interface LensQuote {
   prices: readonly Price[];
   /** Applied custom multiplier; omitted when the lens cannot be discounted. */
   discount?: number;
+  /** Base amount at the rule's own rates, used only to show the pre-factor price. */
+  original?: number;
 }
 
 /** One quote per lens is independent: a lens either prices the call or reports nothing. */
@@ -54,7 +56,10 @@ function quote(tokens: Tokens, prices: readonly Price[], source: PriceSource, di
   const price = selectedPrice(tokens, prices);
   if (value.defaultPrice || !price) return undefined;
   // A neutral factor is not a discount, so it is omitted from applied rates.
-  return { cost: value.cost, source, price, prices, ...(discount === undefined || discount === 1 ? {} : { discount }) };
+  return {
+    cost: value.cost, source, price, prices,
+    ...(discount === undefined || discount === 1 ? {} : { discount }),
+  };
 }
 
 /** OpenCode's resolved catalog only. A named billing mode has no catalog tariff. */
@@ -96,13 +101,20 @@ function priceMessage(
 ): MessagePricing {
   if (!model) return { quotes: { opencode: undefined, builtin: undefined, custom: undefined } };
   const resolved = customQuote(custom, model, createdAt);
+  if (!resolved) return { quotes: { opencode: opencodeQuote(tokens, model, catalog), builtin: builtinQuote(tokens, model), custom: undefined } };
+  const charged = quote(tokens, resolved.prices, "Custom", resolved.multiplier);
+  // The base total prices the same schedule under the same completeness rules,
+  // so a partially priced call stays partial in both. A neutral factor needs no
+  // second estimate: its base amount is by definition the charged amount, and
+  // undiscounted calls must still contribute to a mixed peak/off-peak base.
+  const base = resolved.multiplier === 1 ? charged : quote(tokens, resolved.basePrices, "Custom");
   return {
     quotes: {
       opencode: opencodeQuote(tokens, model, catalog),
       builtin: builtinQuote(tokens, model),
-      custom: resolved ? quote(tokens, resolved.prices, "Custom", resolved.multiplier) : undefined,
+      custom: charged === undefined ? undefined : { ...charged, original: base?.cost ?? charged.cost },
     },
-    ...(resolved === undefined ? {} : { template: resolved.template }),
+    template: resolved.template,
   };
 }
 
@@ -150,6 +162,8 @@ interface LensTally {
   cost: number;
   known: number;
   missing: number;
+  /** Sum of the same calls priced before the custom factor; only the custom lens sets it. */
+  original?: number;
 }
 
 const tally = (): LensTally => ({ cost: 0, known: 0, missing: 0 });
@@ -159,7 +173,16 @@ function costsOf(tallies: Readonly<Record<PriceLens, LensTally>>, template: stri
     cost: tallies[name].cost,
     status: lensStatus(tallies[name].known, tallies[name].missing),
   });
-  return { opencode: lens("opencode"), builtin: lens("builtin"), custom: lens("custom"), template };
+  const custom = tallies.custom;
+  // The original total is priced from the same calls as the custom subtotal,
+  // so it is a subtotal as well when the lens is `partial`. It is only shown
+  // when it actually differs from what the factors charge.
+  const original = custom.original !== undefined && Math.abs(custom.original - custom.cost) > 1e-9
+    ? custom.original : undefined;
+  return {
+    opencode: lens("opencode"), builtin: lens("builtin"), custom: lens("custom"), template,
+    ...(original === undefined ? {} : { customOriginal: original }),
+  };
 }
 
 /** Any lens marked `partial` means at least one call in the tree had no complete schedule for it. */
@@ -190,8 +213,10 @@ export function summarize(messages: Iterable<UsageMessage>, catalog: PriceCatalo
     if (template !== undefined && quotes.custom !== undefined) templates.add(template);
     for (const name of priceLenses) {
       const value = quotes[name];
-      if (value === undefined) tallies[name].missing++;
-      else { tallies[name].cost += value.cost; tallies[name].known++; }
+      if (value === undefined) { tallies[name].missing++; continue; }
+      tallies[name].cost += value.cost;
+      tallies[name].known++;
+      if (value.original !== undefined) tallies[name].original = (tallies[name].original ?? 0) + value.original;
     }
   }
   return {
@@ -225,6 +250,7 @@ export function summarizeModels(messages: Iterable<UsageMessage>, catalog: Price
       if (value === undefined) { group.tallies[name].missing++; continue; }
       group.tallies[name].cost += value.cost;
       group.tallies[name].known++;
+      if (value.original !== undefined) group.tallies[name].original = (group.tallies[name].original ?? 0) + value.original;
       const applied = appliedRates(name, value);
       const rateKey = JSON.stringify([applied.lens, applied.source, applied.lowerExclusive, applied.upperInclusive, applied.discount, ...Object.values(applied.rates)]);
       const existing = group.rates.get(rateKey);

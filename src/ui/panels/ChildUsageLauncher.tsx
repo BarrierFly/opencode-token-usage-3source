@@ -3,7 +3,7 @@ import { useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { JSX } from "solid-js";
 import type { PerformanceMonitor } from "../../services/performance-monitor.js";
-import { fitUsageSummary, formatCosts, formatRunTime, formatTokens, formatTps } from "../presentation.js";
+import { fitUsageSummary, formatCostsWithOriginal, formatRunTime, formatTokens, formatTps } from "../presentation.js";
 import { createHover } from "../components/click.js";
 import { UsageController } from "../../services/controller.js";
 import type { UsageState } from "../../services/controller.js";
@@ -48,7 +48,7 @@ export function ChildUsageLauncher(props: {
     const context = current.context
       ? `${formatTokens(current.context.used)} / ${formatTokens(current.context.limit)} (${current.context.percent.toFixed(1)}%)`
       : "—";
-    const cost = formatCosts(current.summary.costs);
+    const cost = formatCostsWithOriginal(current.summary.costs);
     return fitUsageSummary([
       ["Context", context], ["Total", formatTokens(current.summary.total)], ["Cost", cost],
       ["Time", runtime()], ["TPS", formatTps(current.performance)],
