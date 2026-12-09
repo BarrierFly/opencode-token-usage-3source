@@ -46,7 +46,7 @@ Yes. **Total** adds Input, Output, Reasoning, Cache Read and Cache Write. **Inpu
 
 ## Why does estimated cost show —, partial or $0.00?
 
-Cost shows three independent lenses as `$0.00/$0.00/￥0.00`: OpenCode's catalog, the packaged snapshot and custom pricing. A lens's missing marker `-` with its unit (`$-`) means that lens cannot price any recorded call; `partial` means one lens covered only some calls and shows a known subtotal; `$0.00` means that lens yielded a confirmed zero estimate, not that pricing data is missing. A positive amount too small to display at the lens's precision uses a `<` floor (such as `<$0.01`) instead of reading as free. The custom lens uses whatever unit your template declares (for example `￥`). None of these labels guarantees a matching provider bill. See the [README's pricing and display rules](../README.md#behavior).
+Cost shows three independent lenses as `$0.00/$0.00/￥0.00`: OpenCode's catalog, the packaged snapshot and custom pricing. A lens's missing marker `-` with its unit (`$-`) means that lens cannot price any recorded call; `partial` means one lens covered only some calls and shows a known subtotal; `$0.00` means that lens yielded a confirmed zero estimate, not that pricing data is missing. A positive amount too small to display at the lens's precision uses a `<` floor (such as `<$0.01`) instead of reading as free. The custom lens uses whatever unit your template declares (for example `￥`). None of these labels guarantees a matching provider bill. See the [README's pricing and display rules](../README.md#behavior) and [custom pricing keys and troubleshooting](pricing.md#自定义价格).
 
 ## Do prices update automatically, and does the plugin fetch them at runtime?
 

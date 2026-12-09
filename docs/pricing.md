@@ -30,13 +30,145 @@ Provider ID 与 LAB 相同即视为该 LAB 的原厂 API；名称不同的可核
 
 ## 自定义价格
 
-自定义口径完全由用户控制，用于内置快照未覆盖或需按实际结算价记账的模型。实现位于 [`src/core/pricing/custom.ts`](../src/core/pricing/custom.ts) 与 [`src/services/pricing-config.ts`](../src/services/pricing-config.ts)。
+自定义口径完全由用户控制，用于内置快照未覆盖或需按实际结算价记账的模型。它只影响三元组中的第三项，不会改变另外两个口径的金额。实现位于 [`src/core/pricing/custom.ts`](../src/core/pricing/custom.ts) 与 [`src/services/pricing-config.ts`](../src/services/pricing-config.ts)。
 
-- 每个模型可配置多个 `schedules`，每个 schedule 包含可选的 `windows`（`start`/`end` 为 `HH:MM`，`days` 为 ISO 星期 1–7）和 `prices`（`input`、`output`、`cacheRead`、`cacheWrite`，均为每百万 token 的数值）。没有 `windows` 的 schedule 是兜底时段。
-- 匹配按**每条消息的创建时间**和 `timezone` 进行；跨午夜窗口由开放日归属。时区缺失或无效时回退系统本地时间，不隐藏已配置金额。
-- 查找顺序为 `provider/model#variant`、`provider/model`、裸模型 ID、`*`。模板把数字放在示例数字位置（`$0.00`、`￥0.00`、`0.00 credits`、仅数字），或使用显式占位符 `{amount}`。金额单位不做汇率换算。
-- 配置文件为 `~/.config/opencode/opencode-token-usage.json`（遵循 `XDG_CONFIG_HOME`，支持 JSONC），也可在插件条目的 `options.customPricing` 中配置；两者按模型合并，options 覆盖文件。文件内容变化后重新读取，不需要重启。
-- 缺失的分类不补零：该条调用在自定义口径下计为缺失。金额随当前配置重算已记录调用，不还原历史账单。
+### 配置来源与合并
+
+1. **配置文件**：`~/.config/opencode/opencode-token-usage.json`，遵循 `XDG_CONFIG_HOME`，支持 JSONC 注释与尾随逗号。插件按文件的修改时间与大小判断是否需要重读，因此编辑保存后即时生效，不需要重启。没有设置 `XDG_CONFIG_HOME` 时，Windows 也使用用户主目录下的 `.config`（如 `C:\Users\<你>\.config\opencode\opencode-token-usage.json`），而不是 `%APPDATA%`。它和 OpenCode 自己的 `opencode.json(c)` 是两个独立文件，不要把自定义价格写进 `opencode.json` 的顶层。
+2. **插件选项**：`opencode.json(c)` 中插件条目对象形式的 `options.customPricing`。它必须是对象，不能写成文件路径；其结构与配置文件正文相同（`timezone`、`template`、`models`）。
+
+配置文件示例（`~/.config/opencode/opencode-token-usage.json`）：
+
+```jsonc
+{
+  "timezone": "Asia/Shanghai",
+  "template": "￥0.00",
+  "models": {
+    "deepseek/deepseek-v4.1-flash": {
+      "schedules": [
+        { "prices": { "input": 4, "output": 8, "cacheRead": 0.4, "cacheWrite": 4 } }
+      ]
+    }
+  }
+}
+```
+
+插件选项示例（`opencode.jsonc`）：
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "/absolute/path/to/opencode-token-usage-3source",
+      "options": {
+        "customPricing": {
+          "models": {
+            "acme/coder": { "prices": { "input": 1, "output": 2 } }
+          }
+        }
+      }
+    }
+  ]
+}
+```
+
+两者按模型键合并：文件提供全局基线，`options.customPricing` 中同键模型**整条替换**文件的对应规则（`schedules` 与其中的 `windows`、schedule 级 `template` 都随整条替换，不逐字段拼接），并新增文件中没有的模型。options 的规则未写**规则级** `template` 时沿用文件该模型的规则级 `template`；顶层 `timezone`、`template` 也由 options 覆盖。文件无法解析时按不存在处理，options 仍然生效。
+
+### 模型键名（对应 opencode.json 的哪一项）
+
+`models` 的键必须与会话消息中记录的模型引用一致，格式为 **`provider/model`**：
+
+- **provider** 是 `opencode.json` 的 `providers` 顶层键；内置提供商使用其固定 ID，例如 `openai`、`anthropic`、`deepseek`、`openrouter`、`opencode`。通过 `settings.baseURL` 指向代理或兼容端点、或用 `canonical` 继承另一个提供商的目录，都不改变这里要写的键，仍是 `providers` 中的键，而不是 `canonical` 的值。
+- **model** 是 `providers.<provider>.models` 下的键；内置目录中的模型则用目录模型 ID（`/models` 中显示的 ID）。这才是可写进 `model` 字段、由 `/models` 选中的 OpenCode 模型 ID。它**不是**同一条目里的 `modelID`（发给上游的真实 ID），也**不是** `name` 显示名或 models.dev 的 LAB／canonical ID。
+- 完整键与 `opencode.json` 顶层的 `model`、agent／command 的 `model`、`opencode run --model` 以及 `/models` 使用的是同一种 `provider/model` 引用。By Model 行显示的模型名就是 `provider/model`（不含 variant），可直接照抄；`/token-usage` 标题显示当前活动模型或模型数量。
+- 模型段可以包含更多 `/`（OpenRouter 的模型 ID 自带斜杠）。OpenCode 的模型引用只在第一个 `/` 前识别 provider，其余部分都属于模型 ID，所以 `openrouter/anthropic/claude-sonnet-5.5` 是合法键。
+- 键不区分大小写（内部统一转为小写），但 OpenCode 的 provider／模型 ID 区分大小写，建议照抄原始写法。
+
+| opencode.json 中的配置 | 消息记录的模型引用 | 自定义键 |
+| --- | --- | --- |
+| `providers.acme.models.coder`（其中 `"modelID": "vendor/coder-2026-01"`） | `acme/coder` | `"acme/coder"` |
+| 内置提供商 `deepseek` 的模型 `deepseek-v4.1-flash` | `deepseek/deepseek-v4.1-flash` | `"deepseek/deepseek-v4.1-flash"` |
+| OpenRouter 模型 `anthropic/claude-sonnet-5.5` | `openrouter/anthropic/claude-sonnet-5.5` | `"openrouter/anthropic/claude-sonnet-5.5"` |
+| 会话选择了 variant `high` | `openai/gpt-6.1-sol#high` | `"openai/gpt-6.1-sol#high"` |
+| 任意提供商下的同名模型 | 裸模型 ID | `"gpt-6.1-sol"`（兜底，不推荐） |
+| 所有未匹配的模型 | — | `"*"` |
+
+是否带 provider：
+
+- **推荐始终带 `provider/`**，即写完整引用。只匹配该提供商的模型，不会因别家同名模型或网关别名误命中。
+- 只写**裸模型 ID** 也支持，但仅当该消息的 `provider/model#variant` 与 `provider/model` 键都未命中时才启用，且会命中所有提供商的同名模型，容易误伤，只适合兜底。这里的「裸模型 ID」指 OpenCode 模型 ID 原样，本身可以含 `/`：对 OpenRouter 而言就是 `anthropic/claude-sonnet-5.5`。因此这类键也会同时被当成 `provider/model` 参与前一步匹配（provider 为 `anthropic`、模型为 `claude-sonnet-5.5`），带 provider 的完整写法可以避免这种歧义。
+- `*` 是最后的通配兜底，会接管所有未匹配模型。它通常会让三元组第三项不再显示缺失，排查时先确认没有一条兜底规则掩盖了键名问题。
+- 查找顺序固定为 `provider/model#variant` → `provider/model` → 裸模型 ID → `*`，命中即止。消息带 variant 时先找带 `#variant` 的键，找不到再回落到不带 variant 的键；不带 variant 的调用不会命中 variant 键。
+- `#variant` 取自模型引用（如 `openai/gpt-6.1-sol#high`），可在 `providers.<provider>.models.<model>.variants[].id` 中定义，也可来自目录内置的推理档位。只有该模型以这个 variant 实际调用时才命中该键。
+- 在 `opencode.json` 里给模型改名、换 provider 或换别名后，旧键不再命中，需要同步修改自定义键。
+
+### 规则结构
+
+```jsonc
+{
+  "models": {
+    "acme/coder": {
+      "template": "￥0.00",
+      "schedules": [
+        {
+          "windows": [{ "start": "09:00", "end": "18:00", "days": [1, 2, 3, 4, 5] }],
+          "prices": { "input": 9, "output": 27, "cacheRead": 0.3, "cacheWrite": 0 }
+        },
+        { "prices": { "input": 4.5, "output": 13.5, "cacheRead": 0.15, "cacheWrite": 0 } }
+      ]
+    },
+    "acme/flat-rate": {
+      "prices": { "input": 1, "output": 2, "cacheRead": 0.1 }
+    }
+  }
+}
+```
+
+- 每个模型规则可包含多个 `schedules`。每个 schedule 的 `prices` 必需，`windows` 与 `template` 可选。
+- 省略 `schedules`、直接在规则上写 `prices`，等价于一个没有 `windows` 的兜底 schedule，适合单价固定的模型。此简写只使用 `prices`，规则级 `start`／`end`／`days` 会被忽略。
+- 规则同时写了 `schedules` 和 `prices` 时通常以 `schedules` 为准；只有 `schedules` 缺失、不是数组，或其所有项都无法解析时，才回退到规则级 `prices`。
+- `rates` 可作为 `prices` 的别名；在**没有** `windows` 数组的 schedule 上，`start`／`end`／`days` 也可直接写在 schedule 对象上，等价于只含一个 window 的 `windows`。同时写 `windows` 数组时，schedule 级的 `start`／`end`／`days` 会被忽略。
+- 无法解析的规则、schedule 或字段会被忽略，不会猜测或报错。单个无效费率会被丢弃而不影响同类中其他有效费率（如 `{ "input": "1", "output": 2 }` 只保留 `output`）；某个 schedule 没有任何有效费率时整条 schedule 被丢弃，规则没有任何有效 schedule 时整条规则被丢弃。
+- `options.customPricing` 必须写在插件条目的 `options` 内；写错层级（例如放到 `plugins` 项外层或直接用配置文件正文替换整个 `options`）不会被识别。
+
+### 费率含义
+
+- 所有费率都是**每百万 token** 的有限非负数，对应 `input`、`output`、`cacheRead`、`cacheWrite` 四类。
+- 缺省的分类**不补零**：该次调用实际出现这类 token 时，自定义口径把整条调用记为缺失（三元组显示 `partial` 或 `-`），不会按免费计算。
+- Reasoning token 按 `output` 计费。自定义配置没有单独的 `reasoning` 费率字段，OpenCode 价格表或内置快照里的单列 reasoning 费率不适用于此口径。
+- 不支持上下文档位。匹配到的 schedule 对整个调用使用同一套费率；`opencode.json` 的 `cost` 可以用数组表达档位，自定义配置不能。
+- 金额单位完全由 `template` 决定，插件不做汇率换算，也不校验单位是否与费率数字匹配。
+
+### 时段与匹配
+
+- `windows` 中每项可用 `start`、`end`（`HH:MM`，解析时只要求小时 ≤ 24、分钟 ≤ 59，因此 `24:00` 可用）和 `days`（ISO 星期，1=周一 … 7=周日）。
+- 省略 `start` 表示 00:00，省略 `end` 表示 24:00，省略或空 `days` 表示每天。因此只写 `start: "22:00"` 表示 22:00–24:00，只写 `end: "06:00"` 表示 00:00–06:00；要跨午夜必须同时写出两者，且 `end` 小于 `start`。
+- 同一 schedule 的多个 window 是「或」关系，命中任意一个即使用该 schedule。`prices` 缺失的 schedule 不参与。
+- 有 `windows` 的 schedule 按数组顺序检查，第一个命中的生效；没有 `windows` 的**第一个** schedule 作为兜底。`"windows": []` 等同于没有 `windows`，也会成为兜底。所有 schedule 都未命中时，该条调用在自定义口径记为缺失。
+- 注意：无法解析的 `start`／`end`／`days` 字段会被单独丢弃，不会让整条规则报错。例如 `{ "start": "9点", "end": "18:00" }` 会变成 00:00–18:00，`{ "start": "09:00", "end": "18:00", "days": [0] }` 会变成每天。窗口因此可能比预期更宽。若某个 window 的所有字段都无效，该 window 被丢弃；若 `windows` 数组中的项全部被丢弃，该 schedule 就等价于没有 `windows`，成为兜底时段。保存后请在 By Model 中核对实际结果。
+- 当天窗口使用 `start <= 时刻 < end`，因此 `start` 与 `end` 相等（如 `00:00–00:00`）不匹配任何时刻。`start > end` 表示跨午夜，`days` 始终指开放日：例如 `days: [5]` 的 `22:00–06:00` 覆盖周五晚间和周六凌晨。
+- 匹配使用**每条 assistant／compaction 消息的创建时间**，不是当前时间；视图刷新或重新打开会用当前配置重算历史调用。消息没有可用的创建时间时，按当前时间匹配。
+- `timezone` 只写在顶层，是全部时段共用的 IANA 名称（如 `Asia/Shanghai`）；缺失或无效时回退系统本地时间，不会因此隐藏已配置金额。
+
+### 单位模板
+
+- `template` 可写在顶层（默认单位）和每个模型规则上，模型规则优先；schedule 上也接受 `template`，只影响该时段被选中时的格式化。为避免同一模型在不同视图里单位不一致，建议把单位写在**模型规则**上：By Model 的模型行只按规则级（或顶层）模板格式化，不读取 schedule 模板；Session 汇总仅在所有已计价调用解析出的模板一致时采用该模板，否则回退顶层模板（仍没有则 `$0.00`）。
+- 模板把数字放在示例数字的位置：`$0.00`、`￥0.00`、`0.00 credits`、仅数字 `0`；小数位取自示例数字，最多 6 位。也可用显式占位符 `{amount}`，此时固定保留两位小数，示例数字不再决定精度。
+- 缺失金额按同一装饰显示 `-`（如 `$-`、`￥-`、`- credits`）。正金额小于显示精度的一半时使用 `<$0.01` 一类的下限写法，不显示为 0。
+
+### 排查
+
+三元组第三项显示 `-`（无任何调用可计价）或 `partial`（部分调用可计价）时，打开 `/token-usage` 查看 By Model。紧凑模式会在模型行下提示 `Custom price missing for N calls`；详细模式下，每个模型按实际采用的口径与费率分组列出费率行（自定义行以 `Custom · Custom · …` 开头），末尾的 `Unpriced: …` 行给出各口径无法计价的调用数，可直接找到 `Custom` 对应的计数。常见原因：
+
+- 键写成了 `modelID`、`name` 或缺少 provider 前缀。
+- 只配置了带 `#variant` 的键，而实际调用不带 variant：不带 variant 的调用不会命中 variant 键，也不会反向回落到它。反之，只配置 `provider/model` 可以覆盖该模型的所有 variant。
+- variant 名称与实际调用不一致。键和 variant 都不区分大小写，所以 `#High` 能匹配 `#high`，但 `#fast` 与 `#high`、或目录内置档位（如 `#thinking`、`#pro`）与自定义名称之间是不同的键。
+- 没有兜底 schedule，且消息创建时间落在所有 `windows` 之外。
+- 实际出现了未配置的 token 类别：例如只配了 `input`／`output`，但调用有 `cache write` 用量。
+- 文件不是有效 JSON(C)，被整体忽略；或 `options.customPricing` 拼写／层级错误。
+- 规则被 `options.customPricing` 的整条替换覆盖，丢掉了文件里的 `schedules`。
+
+改完保存后，无需重启；下一次刷新统计（例如切换会话、发出一条新消息或重新打开 `/token-usage`）会按新配置重算。
 
 ## 例外与更新
 

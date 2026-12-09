@@ -182,7 +182,7 @@ OpenCode **2.3.0 现已通过完整检查**，包含插件详情与原生 `/usag
           "prices": { "input": 9, "output": 27, "cacheRead": 0.3, "cacheWrite": 0 }
         },
         // 无 windows 的时段是兜底价，按消息创建时间匹配
-        { "prices": { "input": 4.5, "output": 13.5, "cacheRead": 0.15, "cacheWrite": 0 }, "template": "￥0.00" }
+        { "prices": { "input": 4.5, "output": 13.5, "cacheRead": 0.15, "cacheWrite": 0 } }
       ]
     },
     "my-gateway/my-model": {
@@ -195,10 +195,14 @@ OpenCode **2.3.0 现已通过完整检查**，包含插件详情与原生 `/usag
 ```
 
 - 匹配顺序为 `provider/model#variant`、`provider/model`、裸模型 ID，最后是通配的 `*`。键名不区分大小写。
+- 键与 `opencode.json` 的 `model`、agent／command 的 `model`、`opencode run --model`、`/models` 使用同一种 `provider/model` 引用；By Model 行显示的模型名就是它（不含 variant），可直接照抄。provider 是 `providers` 的顶层键（内置提供商如 `openai`、`deepseek`、`openrouter`、`opencode` 用其固定 ID）；model 是 `providers.<provider>.models` 下的键，**不是**该条目的 `modelID`（发给上游的真实 ID）、`name` 显示名或 LAB／canonical ID。variant 写成 `#variant`。模型段可以再含 `/`，如 `openrouter/anthropic/claude-sonnet-5.5`。
+- 建议始终带 `provider/`：只匹配该提供商的调用。裸模型 ID 会命中任意提供商的同名模型，`*` 会接管所有未匹配模型，两者都只适合兜底。
 - 时段按**每条消息创建时间**在 `timezone` 下匹配：同一天内 `start <= t < end`；`start > end` 表示跨午夜。宿主机时区或无效时区会回退到系统本地时间，不会因此隐藏已配置的价格。
 - 模板把数字放在示例数字的位置：`$0.00`、`￥0.00`、`0.00 credits`、仅数字 `0`，也可用显式占位符 `{amount}`。小数位取自示例数字（最多 6 位）。
-- 也可在 `opencode.json` 的插件条目里配置同名 `options.customPricing`，其模型规则按模型覆盖文件配置；两者都存在时逐模型合并。
-- 文件只在内容变化后重新读取，无需重启；金额按当前配置重算已记录调用，不还原历史账单。价格不完整的分类不会被当作 0。
+- 也可在 `opencode.json` 的插件条目里配置同名 `options.customPricing`，其同键模型规则**整条替换**文件规则（`schedules` 与 `windows` 整体替换，不逐字段拼接）；未写 `template` 时沿用文件的该模型模板。两者都存在时按模型合并。
+- 文件只在内容变化后重新读取（按修改时间与大小判断），无需重启；金额按当前配置重算已记录调用，不还原历史账单。价格不完整的分类不会被当作 0。Reasoning token 按 `output` 计费，自定义口径不支持上下文档位。
+
+字段、合并与匹配的完整规则，以及缺失自定义价格时的排查方法，见[价格来源与限制的自定义价格章节](docs/pricing.md#自定义价格)。
 
 ### 开发
 
@@ -248,6 +252,7 @@ OPENCODE_BIN=/absolute/path/to/opencode-2.0.28 npm run test:smoke
 ### 文档
 
 - [常见问题 FAQ](docs/faq.zh-CN.md)
+- [价格来源与限制](docs/pricing.md)
 - [路线图](ROADMAP.md)
 - [验证记录](docs/verification.md)
 - [发布说明](docs/releasing.md)

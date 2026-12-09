@@ -182,7 +182,7 @@ The config file lives at `~/.config/opencode/opencode-token-usage.json` (honorin
           "prices": { "input": 9, "output": 27, "cacheRead": 0.3, "cacheWrite": 0 }
         },
         // A schedule without windows is the catch-all, matched per message creation time
-        { "prices": { "input": 4.5, "output": 13.5, "cacheRead": 0.15, "cacheWrite": 0 }, "template": "￥0.00" }
+        { "prices": { "input": 4.5, "output": 13.5, "cacheRead": 0.15, "cacheWrite": 0 } }
       ]
     },
     "my-gateway/my-model": {
@@ -195,10 +195,14 @@ The config file lives at `~/.config/opencode/opencode-token-usage.json` (honorin
 ```
 
 - Lookup order is `provider/model#variant`, `provider/model`, the bare model ID, then `*`. Keys are case-insensitive.
+- A key uses the same `provider/model` reference as `model` in `opencode.json`, an agent/command `model`, `opencode run --model` and `/models`; By Model shows exactly that reference (without a variant), so it can be copied. The provider is the top-level key in `providers` (or a built-in provider ID such as `openai`, `deepseek`, `openrouter`, `opencode`); the model is the key under `providers.<provider>.models`, **not** that entry's `modelID` (the ID sent upstream), its `name`, or a LAB/canonical ID. Variants append `#variant`. The model part may contain further `/`, as in `openrouter/anthropic/claude-sonnet-5.5`.
+- Always including the provider is recommended: it matches only that provider's calls. A bare model ID still works but matches the same ID on any provider, and `*` catches every unmatched model, so both are fallbacks to use sparingly.
 - Schedules use each message's **creation time** in `timezone`: within a day `start <= t < end`, and `start > end` crosses midnight. A missing or invalid timezone falls back to system local time instead of hiding configured prices.
 - The template places the number where its sample number appears: `$0.00`, `￥0.00`, `0.00 credits`, a bare `0`, or an explicit `{amount}` placeholder. Decimal places come from the sample number (up to 6).
-- You can also set `options.customPricing` on the plugin entry in `opencode.json`; its model rules override the file per model, and both sources merge.
-- The file is re-read only after its content changes, so no restart is needed. Amounts recompute over recorded calls rather than reconstructing historical bills, and an incomplete category is never treated as zero.
+- You can also set `options.customPricing` on the plugin entry in `opencode.json`; its model rules replace the file's rule for the same key (schedules and windows wholesale, not field by field), and both sources merge. A rule without `template` keeps the file's template for that model.
+- Saving the file is picked up without a restart (the plugin re-reads it when its modification time or size changes). Amounts recompute over recorded calls rather than reconstructing historical bills, and an incomplete category is never treated as zero. Reasoning tokens use `output`; custom pricing has no context tiers.
+
+[Price sources and limitations](docs/pricing.md#自定义价格) documents the full field list, merge and matching rules, and how to diagnose a missing custom price.
 
 ### Development
 
@@ -248,6 +252,7 @@ To load the plugin, run `npm ci && npm run build` in a checkout and add that dir
 ### Documentation
 
 - [FAQ](docs/faq.md) · [简体中文](docs/faq.zh-CN.md)
+- [Price sources and limitations](docs/pricing.md)
 - [Roadmap](ROADMAP.md)
 - [Verification record](docs/verification.md)
 - [Release guide](docs/releasing.md)
