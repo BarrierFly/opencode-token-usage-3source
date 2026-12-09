@@ -117,7 +117,7 @@ export function SessionSection(props: {
   theme: () => Theme;
   summary: () => Summary | undefined;
   runtime: () => string | undefined;
-  discount: () => string | undefined;
+  discountRows: () => readonly (readonly [string, string])[];
   detailed: () => boolean;
 }): JSX.Element {
   return (
@@ -141,12 +141,12 @@ export function SessionSection(props: {
           </Show>
         )}
       </Show>
-      <Show when={props.discount()}>{(value) => (
+      <For each={props.discountRows()}>{([label, value]) => (
         <box flexDirection="row" justifyContent="space-between" gap={2}>
-          <text fg={props.theme().muted} flexShrink={0}>Discount</text>
-          <text fg={props.theme().base} wrapMode="word" minWidth={0}>{value()}</text>
+          <text fg={props.theme().muted} flexShrink={0}>{label}</text>
+          <text fg={props.theme().base} wrapMode="word" minWidth={0}>{value}</text>
         </box>
-      )}</Show>
+      )}</For>
       <Show when={props.runtime()}>{(time) => (
         <box flexDirection="row" justifyContent="space-between" gap={2}>
           <text fg={props.theme().muted} wrapMode="word" minWidth={0}>Run Time (this session)</text>

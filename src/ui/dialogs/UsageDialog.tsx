@@ -4,7 +4,7 @@ import type { ScrollBoxRenderable } from "@opentui/core";
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import type { PerformanceMonitor } from "../../services/performance-monitor.js";
-import { formatCompact, formatDiscountStatus, formatRunTime, formatStatus, formatTokens } from "../presentation.js";
+import { discountStatusRows, formatCompact, formatRunTime, formatStatus, formatTokens } from "../presentation.js";
 import { createHover } from "../components/click.js";
 import { UsageController } from "../../services/controller.js";
 import type { UsageState } from "../../services/controller.js";
@@ -61,7 +61,7 @@ export function UsageDialog(props: {
   });
   const models = createMemo(() => state().details?.models ?? []);
   const sources = createMemo(() => state().details?.sources);
-  const discount = createMemo(() => formatDiscountStatus(state().discount, state().discount?.at, detailed()));
+  const discountRows = createMemo(() => discountStatusRows(state().discount, state().discount?.at, detailed()));
   // The host gives this dialog a fixed width; keep every row inside that content box.
   const width = createMemo(() => Math.max(24, Math.min(88, dimensions().width - 2) - 4));
   const windowBar = createMemo(() => Math.max(8, Math.min(48, width() - 16)));
@@ -101,7 +101,7 @@ export function UsageDialog(props: {
             <ContextWindowSection theme={theme} context={context} number={number} barWidth={windowBar} />
             <LastRequestSection theme={theme} request={request} time={requestTime} compact={compact} pairColumns={pairColumns} />
             <ContextBreakdownSection theme={theme} sources={sources} detailed={detailed} number={number} barWidth={breakdownBar} />
-            <SessionSection theme={theme} summary={() => state().summary} runtime={runtime} discount={discount} detailed={detailed} />
+            <SessionSection theme={theme} summary={() => state().summary} runtime={runtime} discountRows={discountRows} detailed={detailed} />
             <ByModelSection theme={theme} models={models} detailed={detailed} number={number} pairColumns={pairColumns} />
           </box>
         </scrollbox>

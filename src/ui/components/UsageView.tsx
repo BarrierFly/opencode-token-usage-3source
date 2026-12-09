@@ -3,7 +3,7 @@ import { createEffect, createMemo, For, Show } from "solid-js";
 import type { Accessor, JSX } from "solid-js";
 import type { UsageState } from "../../services/controller.js";
 import type { Costs } from "../../core/types.js";
-import { formatDiscountStatus, formatStatus, usageRows } from "../presentation.js";
+import { discountStatusRows, formatStatus, usageRows } from "../presentation.js";
 import { createClickHandlers, createHover } from "./click.js";
 import { CostTriple } from "./CostTriple.js";
 import { createMotionClock, createRollingValues } from "../motion-solid.js";
@@ -156,7 +156,7 @@ export function UsageView(props: {
   const rows = createMemo(() => {
     const current = animated();
     return usageRows(current?.summary, current?.context, props.state().performance, props.state().runtime,
-      formatDiscountStatus(props.state().discount, props.state().discount?.at, false));
+      discountStatusRows(props.state().discount, props.state().discount?.at, false));
   });
   const animatedCosts = createMemo(() => animated()?.summary.costs);
   // For keys these stable label strings, so animation frames update the same

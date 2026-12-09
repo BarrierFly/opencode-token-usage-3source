@@ -5,7 +5,7 @@ import {
 } from "../src/core/pricing/custom.js";
 import { summarize } from "../src/core/usage.js";
 import {
-  costAmountSegments, formatCostsWithOriginal, formatDiscountStatus, formatDiscountWindow, formatWeekdays,
+  costAmountSegments, discountStatusRows, formatCostsWithOriginal, formatDiscountWindow, formatWeekdays, usageRows,
 } from "../src/ui/presentation.js";
 
 // 2026-12-09 02:30 UTC is 10:30 in Asia/Shanghai (Wednesday, ISO 3).
@@ -70,27 +70,48 @@ test("the next change also fires when the open period changes at an equal factor
   assert.deepEqual(status.nextActive, [{ start: "12:00", end: "24:00" }]);
 });
 
-test("discount status rows render the period, factor and next change", () => {
+test("discount status rows render the current period and the next change separately", () => {
   const config = parseCustomPricing({
     timezone: "Asia/Shanghai",
     models: { "p/m": { prices: { input: 10 }, discountWindows: [{ windows: [{ start: "22:00", end: "06:00" }], discount: 0.5 }] } },
   });
   const model = { providerID: "p", id: "m" };
   const night = customDiscountStatus(config, model, WEDNESDAY_2330);
-  assert.equal(formatDiscountStatus(night, WEDNESDAY_2330), "22–06 0.5× · next Thu 06 full price");
-  assert.equal(formatDiscountStatus(night, WEDNESDAY_2330, true),
-    "22:00–06:00 0.5× (50% off) · next Thu 06:00 full price");
+  assert.deepEqual(discountStatusRows(night, WEDNESDAY_2330), [
+    ["Discount", "22–06 0.5×"], ["Next", "Thu 06 full price"],
+  ]);
+  assert.deepEqual(discountStatusRows(night, WEDNESDAY_2330, true), [
+    ["Discount", "22:00–06:00 0.5× (50% off)"], ["Next", "Thu 06:00 full price"],
+  ]);
   const day = customDiscountStatus(config, model, WEDNESDAY_1030);
-  assert.equal(formatDiscountStatus(day, WEDNESDAY_1030), "full · next 22–06 0.5×");
-  assert.equal(formatDiscountStatus(undefined), undefined);
-  // An always-on factor has no period and says so.
+  assert.deepEqual(discountStatusRows(day, WEDNESDAY_1030), [
+    ["Discount", "full"], ["Next", "22–06 0.5×"],
+  ]);
+  assert.deepEqual(discountStatusRows(undefined), []);
+  // An always-on factor has no period and no scheduled change, so it stays on one row.
   const always = customDiscountStatus(parseCustomPricing({ models: { "p/m": { prices: { input: 1 }, discount: 0.8 } } }),
     model, WEDNESDAY_1030);
-  assert.equal(formatDiscountStatus(always, WEDNESDAY_1030), "always-on 0.8×");
+  assert.deepEqual(discountStatusRows(always, WEDNESDAY_1030), [["Discount", "always-on 0.8×"]]);
   // A neutral rule has nothing to report.
   const neutral = customDiscountStatus(parseCustomPricing({ models: { "p/m": { prices: { input: 1 }, discount: 1 } } }),
     model, WEDNESDAY_1030);
-  assert.equal(formatDiscountStatus(neutral, WEDNESDAY_1030), undefined);
+  assert.deepEqual(discountStatusRows(neutral, WEDNESDAY_1030), []);
+});
+
+test("the sidebar inserts discount rows after Est. Cost and before performance rows", () => {
+  const config = parseCustomPricing({
+    timezone: "Asia/Shanghai",
+    models: { "p/m": { prices: { input: 10 }, discountWindows: [{ windows: [{ start: "22:00", end: "06:00" }], discount: 0.5 }] } },
+  });
+  const summary = summarize([
+    { id: "a", type: "assistant", model: { providerID: "p", id: "m" }, tokens: { input: 1_000_000 } },
+  ], new Map(), config);
+  const status = customDiscountStatus(config, { providerID: "p", id: "m" }, WEDNESDAY_2330);
+  const rows = usageRows(summary, undefined, { tps: 12 }, undefined,
+    discountStatusRows(status, WEDNESDAY_2330));
+  const labels = rows.map(([label]) => label);
+  assert.deepEqual(labels.slice(labels.indexOf("Est. Cost")), ["Est. Cost", "Discount", "Next", "TPS"]);
+  assert.deepEqual(rows.find(([label]) => label === "Next"), ["Next", "Thu 06 full price"]);
 });
 
 test("the next change is found for a weekday-limited window more than a day away", () => {

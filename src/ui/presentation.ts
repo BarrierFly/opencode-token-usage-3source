@@ -219,16 +219,17 @@ const clockOf = (minute: number, detailed: boolean) => {
 };
 
 /**
- * One line for the custom discount state: the active period and combined
- * factor, followed by when the factor next changes. A session with no
- * effective discount and no upcoming change returns `undefined`, so the row is
- * hidden. The active period comes from the matched windows; an always-on
- * factor has no period and is labelled `always-on`.
+ * Rows for the custom discount state: the active period and combined factor
+ * on `Discount`, then the next change on its own `Next` row. The two rows keep
+ * a long period from being squeezed into one line. A session with no effective
+ * discount and no upcoming change returns no rows, so the block is hidden. The
+ * active period comes from the matched windows; an always-on factor has no
+ * period and is labelled `always-on`.
  */
-export function formatDiscountStatus(
+export function discountStatusRows(
   status: CustomDiscountStatus | undefined, now = Date.now(), detailed = false,
-): string | undefined {
-  if (!status) return undefined;
+): readonly (readonly [string, string])[] {
+  if (!status) return [];
   const current = status.multiplier;
   const currentWindows = status.active.map(window => formatDiscountWindow(window, detailed));
   // A neutral factor is the full price. With no period shown the factor comes
@@ -247,23 +248,25 @@ export function formatDiscountStatus(
     const today = localTime(now, status.timezone);
     const sameDay = local.year === today.year && local.month === today.month && local.day === today.day;
     const factor = status.nextMultiplier ?? 1;
-    // The upcoming period is worth showing, not just its start: `next
-    // 22:00–06:00 0.5×` explains the change, while an expiring discount ends
-    // with `full price`. A weekday-limited window already names its opening
-    // day, so the instant's weekday is only needed for a bare clock time.
+    // The upcoming period is worth showing, not just its start: `22:00–06:00
+    // 0.5×` explains the change, while an expiring discount ends with `full
+    // price`. A weekday-limited window already names its opening day, so the
+    // instant's weekday is only needed for a bare clock time.
     const windows = status.nextActive ?? [];
     const period = windows.length
       ? windows.map(window => formatDiscountWindow(window, detailed)).join(" + ")
       : `${sameDay ? "" : `${WEEKDAY_NAMES[local.weekday - 1]} `}${clockOf(local.minute, detailed)}`;
     nextPart = factor === 1
-      ? `next ${period} full price`
-      : `next ${period} ${describeFactor(factor, detailed)}`;
+      ? `${period} full price`
+      : `${period} ${describeFactor(factor, detailed)}`;
   }
 
   // A neutral factor with nothing scheduled has no row. `full` is only shown
-  // when a scheduled change is what the row is explaining.
-  if (current === 1 && !currentWindows.length && nextPart === undefined) return undefined;
-  return nextPart ? `${currentPart} · ${nextPart}` : currentPart;
+  // when a scheduled change is what the rows are explaining.
+  if (current === 1 && !currentWindows.length && nextPart === undefined) return [];
+  const rows: Array<readonly [string, string]> = [["Discount", currentPart]];
+  if (nextPart !== undefined) rows.push(["Next", nextPart]);
+  return rows;
 }
 
 export function rateRows(value: AppliedRates): readonly (readonly [string, string])[] {
@@ -329,8 +332,8 @@ export function formatTps(performance?: PerformanceSummary): string | undefined 
 
 export function usageRows(
   summary?: Summary, context?: ContextUsage, performance?: PerformanceSummary, runtime?: RuntimeSummary,
-  /** Pre-formatted custom discount line, shown after Est. Cost and before performance rows. */
-  discount?: string | undefined,
+  /** Pre-formatted custom discount rows, shown after Est. Cost and before performance rows. */
+  discountRows?: readonly (readonly [string, string])[] | undefined,
 ): readonly (readonly [string, string])[] {
   const t = summary?.tokens;
   const number = (value?: number) => value === undefined ? "—" : formatTokens(value);
@@ -350,7 +353,7 @@ export function usageRows(
   if (summary && (summary.calls > 0)) rows.push(["Est. Cost", formatCostsWithOriginal(summary.costs)]);
   // The discount period is a property of the active model, not of priced calls,
   // so it stays visible even before the first call in a fresh session.
-  if (discount !== undefined) rows.push(["Discount", discount]);
+  if (discountRows?.length) rows.push(...discountRows);
   const tps = formatTps(performance);
   if (tps !== undefined) rows.push(["TPS", tps]);
   if (performance?.ttft !== undefined && Number.isFinite(performance.ttft)) {

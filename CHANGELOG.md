@@ -6,6 +6,12 @@ Major features, behavior changes, and fixes are listed in reverse version order.
 
 Price entries reflect the built-in snapshot for that version and do not represent current rates or provider bills. See [README.md](README.md) for current usage and statistics conventions, and the [verification record](docs/verification.md) for historical checks and validation boundaries.
 
+## [0.5.37] - 2026-12-09
+
+### Changed
+
+- The `Discount` row now carries only the active period and combined factor, and the next change sits on its own `Next` row (`Discount 22–06 0.5×`, `Next Thu 06 full price`). A long period plus a weekday boundary no longer has to fit in one line. Both the sidebar and the dialog's Session section use the same rows, and detailed mode keeps full `HH:MM` times and percentages.
+
 ## [0.5.36] - 2026-12-09
 
 ### Added

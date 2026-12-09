@@ -1,3 +1,15 @@
+# 折扣行拆分为 Discount 与 Next 两行（2026-12-09）
+
+## 改动
+
+侧边栏与 `/token-usage` 的 Session 区原先用一行 `Discount` 同时显示生效时段、合并倍率与下一次变化（`22–06 0.5× · next Thu 06 full price`），在窄终端里会折行或被截断。现在拆成两行：
+
+- `Discount` 行只放当前状态：生效时段与合并倍率，例如 `22–06 0.5×`；无时段命中的中性倍率显示 `full`，仅有整体倍率时显示 `always-on 0.8×`。
+- `Next` 行只放下一次变化，例如 `Thu 06 full price` 或 `22–06 0.5×`；只有存在下一个边界时出现，`always-on` 与无变化的规则不会多出这一行。
+- `formatDiscountStatus` 被 `discountStatusRows` 取代，返回 0–2 个 `[label, value]` 行；侧边栏经 `usageRows` 的 `discountRows` 参数插入，弹窗 `SessionSection` 用同一个信号渲染。详细模式仍使用完整 `HH:MM` 与百分比。
+
+验证：`npm run lint`、`npm run typecheck`、`test/*.test.ts` 338 项（`discount-status.test.ts` 的渲染断言改为逐行比较，并新增侧边栏插入位置断言）与 `npm run build` 通过。未执行真实宿主冒烟，窄终端的实际换行与渲染仍以宿主表现为准。
+
 # 自定义价格折扣、原价与折扣时段显示（2026-12-09）
 
 ## 折扣时段与倍率显示
