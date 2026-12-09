@@ -71,10 +71,10 @@ const cache: Cached = { value: undefined };
 
 /**
  * The plugin accepts custom prices from a JSON/JSONC file and from the plugin
- * entry's `options.customPricing`. Option values win per model.
+ * entry's `options.customPricing`. Option values win per model and provider.
  */
 export function loadCustomPricing(options?: Readonly<Record<string, unknown>>): CustomPricing | undefined {
   const custom = mergeCustomPricing(readFileConfig(cache), options?.customPricing);
-  if (!Object.keys(custom.models).length && custom.template === undefined) return undefined;
+  if (!Object.keys(custom.models).length && !Object.keys(custom.providers).length && custom.template === undefined) return undefined;
   return custom;
 }

@@ -51,6 +51,24 @@ test("a malformed file is treated as absent while options still apply", () => {
     { input: 3 });
 });
 
+test("a provider-only discount configuration still loads", () => {
+  writeFileSync(CUSTOM_PRICING_PATH, JSON.stringify({
+    providers: { acme: { discount: 0.8, discountWindows: [{ windows: [{ start: "00:00", end: "06:00" }], discount: 0.5 }] } },
+  }));
+  const config = loadCustomPricing();
+  assert.equal(config?.providers.acme?.discount, 0.8);
+  assert.equal(config?.providers.acme?.discountWindows?.[0]?.discount, 0.5);
+  // With no model rule there is still no base price, so the lens stays missing.
+  assert.deepEqual(config?.models, {});
+});
+
+test("provider rules merge per key while other providers survive", () => {
+  writeFileSync(CUSTOM_PRICING_PATH, JSON.stringify({ providers: { acme: { discount: 0.9 }, beta: { discount: 0.7 } } }));
+  const merged = loadCustomPricing({ customPricing: { providers: { acme: { discount: 1.2 } } } });
+  assert.equal(merged?.providers.acme?.discount, 1.2);
+  assert.equal(merged?.providers.beta?.discount, 0.7);
+});
+
 test("editing the file is picked up without a restart", () => {
   writeFileSync(CUSTOM_PRICING_PATH, JSON.stringify({ models: { "*": { prices: { input: 1 } } } }));
   assert.deepEqual(loadCustomPricing()?.models["*"]?.schedules[0]?.prices, { input: 1 });

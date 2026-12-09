@@ -27,16 +27,43 @@ export interface CustomSchedule {
   template?: string;
 }
 
+/**
+ * A multiplicative price factor for a time window. The factor scales every
+ * configured rate: 1 keeps the price, below 1 is a discount (0.8 charges 80%,
+ * 0 is free), and above 1 is a markup (1.2 charges 120%). At most one entry per
+ * level applies, so overlapping windows should be merged into one entry with
+ * several `windows`.
+ */
+export interface CustomDiscountWindow {
+  /** Windows this factor covers. An entry without windows is the catch-all fallback. */
+  windows?: readonly CustomWindow[];
+  discount: number;
+}
+
+/** Provider-wide factors keyed by provider ID. `*` is the fallback entry. */
+export interface CustomProviderRule {
+  /** Always-on factor for every call of this provider. */
+  discount?: number;
+  /** Extra factors for matching time windows. */
+  discountWindows?: readonly CustomDiscountWindow[];
+}
+
 export interface CustomModelRule {
   template?: string;
+  /** Always-on factor for this model, on top of the provider level. */
+  discount?: number;
+  /** Extra factors for matching time windows. */
+  discountWindows?: readonly CustomDiscountWindow[];
   schedules: readonly CustomSchedule[];
 }
 
 export interface CustomPricing {
-  /** IANA timezone used to match schedules. Omitted means the system timezone. */
+  /** IANA timezone used to match schedules and discount windows. Omitted means the system timezone. */
   timezone?: string;
   /** Default display template for the custom lens. */
   template?: string;
+  /** Provider-level discounts keyed by provider ID; `*` is the fallback. */
+  providers: Readonly<Record<string, CustomProviderRule>>;
   models: Readonly<Record<string, CustomModelRule>>;
 }
 
@@ -62,6 +89,17 @@ function parsePrices(value: unknown): CustomRates | undefined {
   if (cacheWrite !== undefined) prices.cacheWrite = cacheWrite;
   return Object.keys(prices).length ? prices : undefined;
 }
+
+/**
+ * A level multiplier. 1 keeps the price, below 1 is a discount, above 1 is a
+ * markup. Only finite non-negative numbers are accepted, so a call can never
+ * become cheaper than free or negative.
+ */
+const parseMultiplier = (value: unknown): number | undefined => finiteNonNegative(value);
+
+/** `discount` is the documented field; `multiplier`/`factor` are accepted aliases. */
+const readMultiplier = (source: Record<string, unknown>): number | undefined =>
+  parseMultiplier(source.discount ?? source.multiplier ?? source.factor);
 
 const CLOCK = /^(\d{1,2}):(\d{2})$/;
 
@@ -118,7 +156,43 @@ function parseRule(value: unknown): CustomModelRule | undefined {
     if (single) schedules.push(single);
   }
   const template = typeof source.template === "string" ? source.template : undefined;
-  return schedules.length ? { ...(template === undefined ? {} : { template }), schedules } : undefined;
+  const discount = readMultiplier(source);
+  const discountWindows = parseDiscountWindows(source);
+  return schedules.length ? {
+    ...(template === undefined ? {} : { template }),
+    ...(discount === undefined ? {} : { discount }),
+    ...(discountWindows === undefined ? {} : { discountWindows }),
+    schedules,
+  } : undefined;
+}
+
+/** Shared by provider and model levels: `discount` plus an optional `discountWindows` list. */
+function parseDiscountWindows(source: Record<string, unknown>): readonly CustomDiscountWindow[] | undefined {
+  const raw = source.discountWindows ?? source.discounts;
+  const entries = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
+  const parsed = entries.map(parseDiscountWindow).filter((entry): entry is CustomDiscountWindow => entry !== undefined);
+  return parsed.length ? parsed : undefined;
+}
+
+function parseDiscountWindow(value: unknown): CustomDiscountWindow | undefined {
+  const source = record(value);
+  if (!source) return undefined;
+  const discount = readMultiplier(source);
+  if (discount === undefined) return undefined;
+  const windows = Array.isArray(source.windows)
+    ? source.windows.map(parseWindow).filter((window): window is CustomWindow => window !== undefined)
+    : [parseWindow(source)].filter((window): window is CustomWindow => window !== undefined);
+  return { ...(windows.length ? { windows } : {}), discount };
+}
+
+function parseProviderRule(value: unknown): CustomProviderRule | undefined {
+  const source = record(value);
+  if (!source) return undefined;
+  const discount = readMultiplier(source);
+  const discountWindows = parseDiscountWindows(source);
+  return discount === undefined && discountWindows === undefined
+    ? undefined
+    : { ...(discount === undefined ? {} : { discount }), ...(discountWindows === undefined ? {} : { discountWindows }) };
 }
 
 /** Parse unknown JSON into a validated configuration. Invalid entries are dropped, not guessed. */
@@ -129,14 +203,24 @@ export function parseCustomPricing(value: unknown): CustomPricing {
     const rule = parseRule(raw);
     if (rule) models[key.toLowerCase()] = rule;
   }
+  const providers: Record<string, CustomProviderRule> = {};
+  for (const [key, raw] of Object.entries(record(source.providers) ?? {})) {
+    const rule = parseProviderRule(raw);
+    if (rule) providers[key.toLowerCase()] = rule;
+  }
   const template = typeof source.template === "string" ? source.template : undefined;
   const timezone = typeof source.timezone === "string" && source.timezone.trim() ? source.timezone.trim() : undefined;
-  return { ...(template === undefined ? {} : { template }), ...(timezone === undefined ? {} : { timezone }), models };
+  return {
+    ...(template === undefined ? {} : { template }),
+    ...(timezone === undefined ? {} : { timezone }),
+    providers, models,
+  };
 }
 
 /**
- * Merge the file and plugin-options sources. Model rules merge per key, with
- * option values taking precedence, so a project can extend a global file.
+ * Merge the file and plugin-options sources. Model and provider rules merge per
+ * key, with option values taking precedence, so a project can extend a global
+ * file. A model rule keeps the file's template when options omit it.
  */
 export function mergeCustomPricing(file: unknown, options: unknown): CustomPricing {
   const base = parseCustomPricing(file);
@@ -144,13 +228,14 @@ export function mergeCustomPricing(file: unknown, options: unknown): CustomPrici
   const models: Record<string, CustomModelRule> = { ...base.models };
   for (const [key, rule] of Object.entries(override.models)) {
     models[key] = rule.template === undefined && base.models[key]?.template !== undefined
-      ? { template: base.models[key]!.template, schedules: rule.schedules }
+      ? { ...rule, template: base.models[key]!.template }
       : rule;
   }
+  const providers: Record<string, CustomProviderRule> = { ...base.providers, ...override.providers };
   return {
     ...(override.timezone ?? base.timezone) === undefined ? {} : { timezone: (override.timezone ?? base.timezone)! },
     ...(override.template ?? base.template) === undefined ? {} : { template: (override.template ?? base.template)! },
-    models,
+    providers, models,
   };
 }
 
@@ -212,8 +297,7 @@ function windowMatch(value: CustomWindow, time: LocalTime): boolean {
   return false;
 }
 
-function matchSchedule(rule: CustomModelRule, timestamp: number, timezone?: string): CustomSchedule | undefined {
-  const time = localTime(timestamp, timezone);
+function matchSchedule(rule: CustomModelRule, time: LocalTime): CustomSchedule | undefined {
   let fallback: CustomSchedule | undefined;
   for (const schedule of rule.schedules) {
     if (!schedule.windows?.length) { fallback ??= schedule; continue; }
@@ -222,10 +306,22 @@ function matchSchedule(rule: CustomModelRule, timestamp: number, timezone?: stri
   return fallback;
 }
 
+/** The first matching discount window wins; an entry without windows is the fallback. */
+function matchDiscount(entries: readonly CustomDiscountWindow[], time: LocalTime): number | undefined {
+  let fallback: number | undefined;
+  for (const entry of entries) {
+    if (!entry.windows?.length) { fallback ??= entry.discount; continue; }
+    if (entry.windows.some(window => windowMatch(window, time))) return entry.discount;
+  }
+  return fallback;
+}
+
 /** Resolved custom rule for one message: absolute per-1M prices plus the display template. */
 export interface CustomQuote {
   prices: readonly Price[];
   template: string;
+  /** Product of every applied factor; 1 when no discount or markup matched. */
+  multiplier: number;
 }
 
 /**
@@ -239,6 +335,45 @@ function customRule(config: CustomPricing | undefined, model: ModelRef): CustomM
     ?? config.models[`${provider}/${id}`] ?? config.models[id] ?? config.models["*"];
 }
 
+/**
+ * Provider-level factors are keyed by provider ID with `*` as the fallback.
+ * The exact provider entry overrides the fields it sets, so `*` can act as a
+ * default level and a provider can override only its own rate or windows.
+ * A call without a matching model rule has no price to scale.
+ */
+function providerRule(config: CustomPricing | undefined, model: ModelRef): CustomProviderRule | undefined {
+  if (!config || !Object.keys(config.providers).length) return undefined;
+  const id = model.providerID.toLowerCase();
+  const exact = config.providers[id], fallback = id === "*" ? undefined : config.providers["*"];
+  if (!exact) return fallback;
+  if (!fallback) return exact;
+  return {
+    ...(exact.discount ?? fallback.discount) === undefined ? {} : { discount: (exact.discount ?? fallback.discount)! },
+    ...(exact.discountWindows ?? fallback.discountWindows) === undefined ? {}
+      : { discountWindows: (exact.discountWindows ?? fallback.discountWindows)! },
+  };
+}
+
+/**
+ * Four independent levels multiply: the provider's always-on factor, a matching
+ * provider time window, the model's always-on factor and a matching model time
+ * window. Omitted levels are 1, so a factor below 1 stacks into a larger
+ * discount, a factor above 1 stacks into a markup, and a zero at any level
+ * makes the call free.
+ */
+function discountMultiplier(
+  config: CustomPricing | undefined, model: ModelRef, rule: CustomModelRule | undefined, time: LocalTime,
+): number {
+  const provider = providerRule(config, model);
+  let multiplier = provider?.discount ?? 1;
+  const providerWindow = provider?.discountWindows ? matchDiscount(provider.discountWindows, time) : undefined;
+  if (providerWindow !== undefined) multiplier *= providerWindow;
+  multiplier *= rule?.discount ?? 1;
+  const modelWindow = rule?.discountWindows ? matchDiscount(rule.discountWindows, time) : undefined;
+  if (modelWindow !== undefined) multiplier *= modelWindow;
+  return multiplier;
+}
+
 /** The display template a model's custom lens uses when no schedule is active. */
 export function customTemplate(config: CustomPricing | undefined, model: ModelRef): string {
   return customRule(config, model)?.template ?? config?.template ?? DEFAULT_CUSTOM_TEMPLATE;
@@ -248,17 +383,22 @@ export function customTemplate(config: CustomPricing | undefined, model: ModelRe
 export function customQuote(config: CustomPricing | undefined, model: ModelRef, createdAt?: number): CustomQuote | undefined {
   const rule = customRule(config, model);
   if (!config || !rule) return undefined;
-  const schedule = matchSchedule(rule, createdAt ?? Date.now(), config.timezone);
+  const time = localTime(createdAt ?? Date.now(), config.timezone);
+  const schedule = matchSchedule(rule, time);
   if (!schedule) return undefined;
+  const multiplier = discountMultiplier(config, model, rule, time);
+  const scale = (rate: number | undefined) => rate === undefined ? undefined : rate * multiplier;
   const rates = schedule.prices;
+  const input = scale(rates.input), output = scale(rates.output);
+  const cacheRead = scale(rates.cacheRead), cacheWrite = scale(rates.cacheWrite);
   const price: Price = {
-    ...(rates.input === undefined ? {} : { input: rates.input }),
-    ...(rates.output === undefined ? {} : { output: rates.output }),
-    ...(rates.cacheRead === undefined && rates.cacheWrite === undefined ? {}
-      : { cache: { ...(rates.cacheRead === undefined ? {} : { read: rates.cacheRead }),
-        ...(rates.cacheWrite === undefined ? {} : { write: rates.cacheWrite }) } }),
+    ...(input === undefined ? {} : { input }),
+    ...(output === undefined ? {} : { output }),
+    ...(cacheRead === undefined && cacheWrite === undefined ? {}
+      : { cache: { ...(cacheRead === undefined ? {} : { read: cacheRead }),
+        ...(cacheWrite === undefined ? {} : { write: cacheWrite }) } }),
   };
-  return { prices: [price], template: schedule.template ?? rule.template ?? config.template ?? DEFAULT_CUSTOM_TEMPLATE };
+  return { prices: [price], template: schedule.template ?? rule.template ?? config.template ?? DEFAULT_CUSTOM_TEMPLATE, multiplier };
 }
 
 export interface ParsedTemplate {

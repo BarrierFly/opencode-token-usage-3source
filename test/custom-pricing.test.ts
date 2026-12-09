@@ -5,7 +5,7 @@ import {
   mergeCustomPricing, parseCustomPricing, parseTemplate, renderTemplate,
 } from "../src/core/pricing/custom.js";
 import { summarize, summarizeModels } from "../src/core/usage.js";
-import { formatLensCosts } from "../src/ui/presentation.js";
+import { formatDiscount, formatLensCosts } from "../src/ui/presentation.js";
 import type { UsageMessage } from "../src/core/types.js";
 
 // 2026-12-09 02:30 UTC is 10:30 in Asia/Shanghai (Wednesday, ISO 3).
@@ -182,3 +182,159 @@ test("custom schedule honors context tiers per call through the shared estimator
   const cache: UsageMessage = { id: "b", type: "assistant", model, tokens: { cache: { write: 1_000_000 } } };
   assert.equal(summarize([cache], new Map(), config).costs.custom.status, "unavailable");
 });
+
+test("provider and model discount levels multiply into one custom multiplier", () => {
+  const config = parseCustomPricing({
+    timezone: "Asia/Shanghai",
+    providers: { p: { discount: 0.9 } },
+    models: { "p/m": { prices: { input: 10, output: 10 }, discount: 0.8 } },
+  });
+  const model = { providerID: "p", id: "m" };
+  // 1M input at 10 plus 1M output at 10 = 20, times 0.9 × 0.8 = 14.4.
+  const summary = summarize([{ id: "a", type: "assistant", model, tokens: { input: 1_000_000, output: 1_000_000 } }], new Map(), config);
+  assert.ok(Math.abs(summary.costs.custom.cost - 14.4) < 1e-9);
+  assert.equal(summary.costs.custom.status, "complete");
+});
+
+test("time windows multiply on top of the always-on level and only when they match", () => {
+  const config = parseCustomPricing({
+    timezone: "Asia/Shanghai",
+    providers: {
+      p: {
+        discount: 0.9,
+        discountWindows: [{ windows: [{ start: "09:00", end: "12:00", days: [3] }], discount: 0.5 }],
+      },
+    },
+    models: {
+      "p/m": {
+        prices: { input: 10 },
+        discount: 0.8,
+        // A weekend window that never matches a Wednesday call.
+        discountWindows: [{ windows: [{ start: "00:00", end: "24:00", days: [6, 7] }], discount: 0.25 }],
+      },
+    },
+  });
+  const model = { providerID: "p", id: "m" };
+  const peak = summarize([{
+    id: "peak", type: "assistant", model, time: { created: WEDNESDAY_1030 }, tokens: { input: 1_000_000 },
+  }], new Map(), config);
+  // Wednesday 10:30 is in the provider window: 10 × 0.9 × 0.5 × 0.8 = 3.6.
+  assert.ok(Math.abs(peak.costs.custom.cost - 3.6) < 1e-9);
+  const weekend = summarize([{
+    id: "weekend", type: "assistant", model, time: { created: SATURDAY_1030 }, tokens: { input: 1_000_000 },
+  }], new Map(), config);
+  // Saturday leaves the provider window but enters the model window: 10 × 0.9 × 0.8 × 0.25 = 1.8.
+  assert.ok(Math.abs(weekend.costs.custom.cost - 1.8) < 1e-9);
+});
+
+test("multipliers above 1 apply a markup and provider fallback covers unmatched providers", () => {
+  const config = parseCustomPricing({
+    providers: { "*": { discount: 1.25 } },
+    models: { "*": { prices: { input: 8 }, discount: 2 } },
+  });
+  const summary = summarize([{
+    id: "m", type: "assistant", model: { providerID: "other", id: "m" }, tokens: { input: 1_000_000 },
+  }], new Map(), config);
+  // 8 × 1.25 × 2 = 20, so a markup is allowed to exceed the configured rate.
+  assert.equal(summary.costs.custom.cost, 20);
+});
+
+test("a zero multiplier makes the call free without hiding the custom lens", () => {
+  const config = parseCustomPricing({ models: { "p/m": { prices: { input: 5 }, discount: 0 } } });
+  const summary = summarize([{
+    id: "free", type: "assistant", model: { providerID: "p", id: "m" }, tokens: { input: 1_000_000 },
+  }], new Map(), config);
+  assert.equal(summary.costs.custom.cost, 0);
+  assert.equal(summary.costs.custom.status, "complete");
+  assert.match(formatLensCosts(summary.costs), /\$0\.00$/);
+});
+
+test("provider discounts only apply where a model rule already prices the call", () => {
+  const config = parseCustomPricing({ providers: { p: { discount: 0.5 } } });
+  const summary = summarize([{
+    id: "unpriced", type: "assistant", model: { providerID: "p", id: "m" }, tokens: { input: 1_000_000 },
+  }], new Map(), config);
+  // No model schedule means no base price, so there is nothing to discount.
+  assert.equal(summary.costs.custom.status, "unavailable");
+});
+
+test("provider wildcard fills only the fields an exact provider omits", () => {
+  const config = parseCustomPricing({
+    timezone: "Asia/Shanghai",
+    providers: {
+      "*": { discount: 0.8, discountWindows: [{ windows: [{ start: "00:00", end: "06:00" }], discount: 0.5 }] },
+      acme: { discount: 1.2 },
+    },
+    models: { "*": { prices: { input: 10 } } },
+  });
+  const peak = summarize([{
+    id: "peak", type: "assistant", model: { providerID: "acme", id: "m" },
+    time: { created: WEDNESDAY_1030 }, tokens: { input: 1_000_000 },
+  }], new Map(), config);
+  // 10:30 Shanghai is outside the inherited 00:00–06:00 window: only 1.2 applies.
+  assert.ok(Math.abs(peak.costs.custom.cost - 12) < 1e-9);
+  const offpeak = summarize([{
+    id: "offpeak", type: "assistant", model: { providerID: "acme", id: "m" },
+    // 03:00 Shanghai, inside the inherited window, so the wildcard rate joins in.
+    time: { created: Date.UTC(2026, 11, 8, 19, 0) }, tokens: { input: 1_000_000 },
+  }], new Map(), config);
+  // acme overrides the always-on rate but inherits the wildcard time window: 10 × 1.2 × 0.5 = 6.
+  assert.ok(Math.abs(offpeak.costs.custom.cost - 6) < 1e-9);
+});
+
+test("malformed discounts are dropped while valid sibling levels survive", () => {
+  const parsed = parseCustomPricing({
+    providers: { p: { discount: -1 }, q: { discount: 0.7 }, r: {} },
+    models: {
+      "p/m": { prices: { input: 1 }, discount: "0.5" },
+      "q/m": { prices: { input: 1 }, discountWindows: [{ discount: 0.9 }, { discount: "x" }, { discount: Number.NaN }] },
+    },
+  });
+  assert.equal(parsed.providers.p, undefined);
+  assert.equal(parsed.providers.r, undefined);
+  assert.equal(parsed.providers.q?.discount, 0.7);
+  assert.equal(parsed.models["p/m"]?.discount, undefined);
+  assert.deepEqual(parsed.models["q/m"]?.discountWindows?.map(entry => entry.discount), [0.9]);
+});
+
+test("discounts survive the file-and-options merge and appear in applied rates", () => {
+  const config = mergeCustomPricing(
+    { providers: { p: { discount: 0.9 } }, models: { "p/m": { prices: { input: 10 }, template: "￥0.00" } } },
+    { providers: { p: { discount: 0.5 } }, models: { "p/m": { prices: { input: 10 }, discount: 0.8 } } },
+  );
+  assert.equal(config.providers.p?.discount, 0.5);
+  assert.equal(config.models["p/m"]?.discount, 0.8);
+  // The file template still applies when options omit it.
+  assert.equal(config.models["p/m"]?.template, "￥0.00");
+  const row = summarizeModels([{
+    id: "a", type: "assistant", model: { providerID: "p", id: "m" }, tokens: { input: 1_000_000 },
+  }], new Map(), config)[0]!;
+  assert.equal(row.costs.custom.cost, 4);
+  const applied = row.appliedRates.find(rate => rate.lens === "custom")!;
+  assert.ok(Math.abs((applied.discount ?? 0) - 0.4) < 1e-9);
+  // The applied rate row reports the discounted per-token rate, not the base one.
+  assert.equal(applied.rates.input, 4);
+});
+
+test("applied custom rates group by the combined multiplier", () => {
+  const config = parseCustomPricing({ models: { "p/m": { prices: { input: 10 }, discount: 0.5 } } });
+  const row = summarizeModels([
+    { id: "a", type: "assistant", model: { providerID: "p", id: "m" }, tokens: { input: 1_000_000 } },
+    { id: "b", type: "assistant", model: { providerID: "p", id: "m" }, tokens: { input: 2_000_000 } },
+  ], new Map(), config)[0]!;
+  const custom = row.appliedRates.filter(rate => rate.lens === "custom");
+  assert.equal(custom.length, 1);
+  assert.equal(custom[0]?.calls, 2);
+  assert.equal(custom[0]?.rates.input, 5);
+  // The discount is a display detail, not a second lens or a separate total.
+  assert.equal(row.costs.custom.cost, 15);
+});
+
+test("discount labels distinguish reductions, markups and the neutral factor", () => {
+  assert.equal(formatDiscount(undefined), undefined);
+  assert.equal(formatDiscount(1), undefined);
+  assert.equal(formatDiscount(0.72), "0.72× (28% off)");
+  assert.equal(formatDiscount(1.25), "1.25× (25% markup)");
+  assert.equal(formatDiscount(0), "0× (100% off)");
+});
+

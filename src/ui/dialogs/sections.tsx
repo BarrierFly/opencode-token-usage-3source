@@ -3,7 +3,7 @@ import { For, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import type { ContextUsage, ModelCost, PriceLens, RequestDetails, Summary } from "../../core/types.js";
 import { priceLenses } from "../../core/types.js";
-import { bar, breakdownRows, countLabel, formatCompact, formatCosts, formatRateTier, rateRows, requestRows, summaryRows } from "../presentation.js";
+import { bar, breakdownRows, countLabel, formatCompact, formatCosts, formatDiscount, formatRateTier, rateRows, requestRows, summaryRows } from "../presentation.js";
 import type { ContextSources } from "../../services/context/context-sources.js";
 
 type Theme = Plugin.Context["theme"]["text"];
@@ -158,7 +158,7 @@ export function ByModelSection(props: {
     <box>
       <text fg={props.theme().base}><b>By Model</b></text>
       <Show when={props.detailed() && props.models().length}>
-        <text fg={props.theme().muted} wrapMode="word">Est. Cost order: OpenCode / built-in snapshot / custom · rates are per 1M text tokens · incoming = Input + Cache Read + Cache Write</text>
+        <text fg={props.theme().muted} wrapMode="word">Est. Cost order: OpenCode / built-in snapshot / custom · rates are per 1M text tokens · incoming = Input + Cache Read + Cache Write · custom rates include configured discounts</text>
       </Show>
       <Show when={props.models().length} fallback={<text fg={props.theme().muted}>No model usage yet</text>}>
         <For each={props.models()}>{(model) => (
@@ -172,12 +172,15 @@ export function ByModelSection(props: {
               <text fg={props.theme().muted}>Custom price missing for {countLabel(model.unpriced.custom, "call")}</text>
             </Show>
             <Show when={props.detailed()}>
-              <For each={model.appliedRates}>{(rates) => (
-                <box marginTop={1}>
-                  <text fg={props.theme().muted} wrapMode="word">{LENS_TITLES[rates.lens]} · {rates.source} · {formatRateTier(rates)} · {countLabel(rates.calls, "call")}</text>
-                  {requestRowsList(props.theme(), rateRows(rates), props.pairColumns())}
-                </box>
-              )}</For>
+              <For each={model.appliedRates}>{(rates) => {
+                const factor = formatDiscount(rates.discount);
+                return (
+                  <box marginTop={1}>
+                    <text fg={props.theme().muted} wrapMode="word">{LENS_TITLES[rates.lens]} · {rates.source} · {formatRateTier(rates)} · {countLabel(rates.calls, "call")}{factor ? ` · ${factor}` : ""}</text>
+                    {requestRowsList(props.theme(), rateRows(rates), props.pairColumns())}
+                  </box>
+                );
+              }}</For>
               <Show when={priceLenses.some(lens => model.unpriced[lens] > 0)}>
                 <text fg={props.theme().muted} wrapMode="word">
                   Unpriced: {priceLenses.filter(lens => model.unpriced[lens] > 0).map(lens => `${LENS_TITLES[lens]} ${countLabel(model.unpriced[lens], "call")}`).join(" · ")}

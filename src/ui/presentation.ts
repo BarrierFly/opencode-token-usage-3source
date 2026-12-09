@@ -105,6 +105,18 @@ export function formatRateTier(value: Pick<AppliedRates, "lowerExclusive" | "upp
   return `>${formatTokens(lower)} to ≤${formatTokens(upper)} incoming`;
 }
 
+/**
+ * A custom price factor, e.g. `0.72× (28% off)` or `1.25× (25% markup)`.
+ * A factor of exactly 1 means no adjustment and is omitted.
+ */
+export function formatDiscount(multiplier: number | undefined): string | undefined {
+  if (multiplier === undefined || !Number.isFinite(multiplier) || multiplier === 1) return undefined;
+  const factor = multiplier.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 4 });
+  const percent = Math.round(Math.abs(1 - multiplier) * 10_000) / 100;
+  const label = `${percent.toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
+  return multiplier < 1 ? `${factor}× (${label} off)` : `${factor}× (${label} markup)`;
+}
+
 export function rateRows(value: AppliedRates): readonly (readonly [string, string])[] {
   const rates = value.rates;
   return [

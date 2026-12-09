@@ -172,9 +172,19 @@ OpenCode **2.3.0 现已通过完整检查**，包含插件详情与原生 `/usag
 {
   "timezone": "Asia/Shanghai",
   "template": "$0.00",
+  // 提供商级折扣/加价，作用于该提供商下所有已定价的调用
+  "providers": {
+    "deepseek": {
+      "discount": 0.9,
+      "discountWindows": [
+        { "windows": [{ "start": "00:00", "end": "08:00" }], "discount": 0.5 }
+      ]
+    }
+  },
   "models": {
     "deepseek/deepseek-v4-flash": {
       "template": "￥0.00",
+      "discount": 0.95,
       "schedules": [
         {
           // 工作日高峰价；days 为 ISO 星期（1=周一 … 7=周日），省略表示每天
@@ -199,7 +209,8 @@ OpenCode **2.3.0 现已通过完整检查**，包含插件详情与原生 `/usag
 - 建议始终带 `provider/`：只匹配该提供商的调用。裸模型 ID 会命中任意提供商的同名模型，`*` 会接管所有未匹配模型，两者都只适合兜底。
 - 时段按**每条消息创建时间**在 `timezone` 下匹配：同一天内 `start <= t < end`；`start > end` 表示跨午夜。宿主机时区或无效时区会回退到系统本地时间，不会因此隐藏已配置的价格。
 - 模板把数字放在示例数字的位置：`$0.00`、`￥0.00`、`0.00 credits`、仅数字 `0`，也可用显式占位符 `{amount}`。小数位取自示例数字（最多 6 位）。
-- 也可在 `opencode.json` 的插件条目里配置同名 `options.customPricing`，其同键模型规则**整条替换**文件规则（`schedules` 与 `windows` 整体替换，不逐字段拼接）；未写 `template` 时沿用文件的该模型模板。两者都存在时按模型合并。
+- 也可在 `opencode.json` 的插件条目里配置同名 `options.customPricing`，其同键模型规则**整条替换**文件规则（`schedules` 与 `windows` 整体替换，不逐字段拼接）；未写 `template` 时沿用文件的该模型模板。两者都存在时按模型合并，`providers` 同理按提供商键合并。
+- 折扣与加价只作用于自定义口径，是以配置费率为基准的**乘法因子**：`1` 原价、小于 `1` 折扣（`0.8` 八折、`0` 免费）、大于 `1` 加价（`1.2` 按 120%）。字段为 `discount`，坐标为 `providers.<provider>` 与 `models.<key>` 两处，各自有整体因子和按时段的 `discountWindows`，共四级，同时命中时相乘。提供商折扣只缩放模型规则已给出价格的调用。
 - 文件只在内容变化后重新读取（按修改时间与大小判断），无需重启；金额按当前配置重算已记录调用，不还原历史账单。价格不完整的分类不会被当作 0。Reasoning token 按 `output` 计费，自定义口径不支持上下文档位。
 
 字段、合并与匹配的完整规则，以及缺失自定义价格时的排查方法，见[价格来源与限制的自定义价格章节](docs/pricing.md#自定义价格)。

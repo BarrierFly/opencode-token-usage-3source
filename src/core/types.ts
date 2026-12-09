@@ -66,6 +66,8 @@ export interface AppliedRates {
   source: PriceSource;
   lowerExclusive: number | undefined;
   upperInclusive: number | undefined;
+  /** Applied custom discount multiplier; 1 means no discount. Other lenses never set it. */
+  discount?: number;
   calls: number;
   rates: {
     input: number | undefined;

@@ -42,15 +42,19 @@ interface LensQuote {
   source: PriceSource;
   price: Price;
   prices: readonly Price[];
+  /** Applied custom multiplier; omitted when the lens cannot be discounted. */
+  discount?: number;
 }
 
 /** One quote per lens is independent: a lens either prices the call or reports nothing. */
 type MessageQuotes = Readonly<Record<PriceLens, LensQuote | undefined>>;
 
-function quote(tokens: Tokens, prices: readonly Price[], source: PriceSource): LensQuote | undefined {
+function quote(tokens: Tokens, prices: readonly Price[], source: PriceSource, discount?: number): LensQuote | undefined {
   const value = estimate(tokens, prices);
   const price = selectedPrice(tokens, prices);
-  return value.defaultPrice || !price ? undefined : { cost: value.cost, source, price, prices };
+  if (value.defaultPrice || !price) return undefined;
+  // A neutral factor is not a discount, so it is omitted from applied rates.
+  return { cost: value.cost, source, price, prices, ...(discount === undefined || discount === 1 ? {} : { discount }) };
 }
 
 /** OpenCode's resolved catalog only. A named billing mode has no catalog tariff. */
@@ -96,7 +100,7 @@ function priceMessage(
     quotes: {
       opencode: opencodeQuote(tokens, model, catalog),
       builtin: builtinQuote(tokens, model),
-      custom: resolved ? quote(tokens, resolved.prices, "Custom") : undefined,
+      custom: resolved ? quote(tokens, resolved.prices, "Custom", resolved.multiplier) : undefined,
     },
     ...(resolved === undefined ? {} : { template: resolved.template }),
   };
@@ -123,6 +127,7 @@ function appliedRates(lens: PriceLens, value: LensQuote): AppliedRates {
     source: value.source,
     lowerExclusive,
     upperInclusive: Number.isFinite(next) ? next : undefined,
+    ...(value.discount === undefined ? {} : { discount: value.discount }),
     calls: 1,
     rates: {
       input: validRate(value.price.input),
@@ -221,7 +226,7 @@ export function summarizeModels(messages: Iterable<UsageMessage>, catalog: Price
       group.tallies[name].cost += value.cost;
       group.tallies[name].known++;
       const applied = appliedRates(name, value);
-      const rateKey = JSON.stringify([applied.lens, applied.source, applied.lowerExclusive, applied.upperInclusive, ...Object.values(applied.rates)]);
+      const rateKey = JSON.stringify([applied.lens, applied.source, applied.lowerExclusive, applied.upperInclusive, applied.discount, ...Object.values(applied.rates)]);
       const existing = group.rates.get(rateKey);
       if (existing) existing.calls++;
       else group.rates.set(rateKey, applied);

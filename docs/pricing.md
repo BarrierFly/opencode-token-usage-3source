@@ -35,7 +35,7 @@ Provider ID 与 LAB 相同即视为该 LAB 的原厂 API；名称不同的可核
 ### 配置来源与合并
 
 1. **配置文件**：`~/.config/opencode/opencode-token-usage.json`，遵循 `XDG_CONFIG_HOME`，支持 JSONC 注释与尾随逗号。插件按文件的修改时间与大小判断是否需要重读，因此编辑保存后即时生效，不需要重启。没有设置 `XDG_CONFIG_HOME` 时，Windows 也使用用户主目录下的 `.config`（如 `C:\Users\<你>\.config\opencode\opencode-token-usage.json`），而不是 `%APPDATA%`。它和 OpenCode 自己的 `opencode.json(c)` 是两个独立文件，不要把自定义价格写进 `opencode.json` 的顶层。
-2. **插件选项**：`opencode.json(c)` 中插件条目对象形式的 `options.customPricing`。它必须是对象，不能写成文件路径；其结构与配置文件正文相同（`timezone`、`template`、`models`）。
+2. **插件选项**：`opencode.json(c)` 中插件条目对象形式的 `options.customPricing`。它必须是对象，不能写成文件路径；其结构与配置文件正文相同（`timezone`、`template`、`providers`、`models`）。
 
 配置文件示例（`~/.config/opencode/opencode-token-usage.json`）：
 
@@ -72,7 +72,7 @@ Provider ID 与 LAB 相同即视为该 LAB 的原厂 API；名称不同的可核
 }
 ```
 
-两者按模型键合并：文件提供全局基线，`options.customPricing` 中同键模型**整条替换**文件的对应规则（`schedules` 与其中的 `windows`、schedule 级 `template` 都随整条替换，不逐字段拼接），并新增文件中没有的模型。options 的规则未写**规则级** `template` 时沿用文件该模型的规则级 `template`；顶层 `timezone`、`template` 也由 options 覆盖。文件无法解析时按不存在处理，options 仍然生效。
+两者按模型键合并：文件提供全局基线，`options.customPricing` 中同键模型**整条替换**文件的对应规则（`schedules` 与其中的 `windows`、折扣级别、schedule 级 `template` 都随整条替换，不逐字段拼接），并新增文件中没有的模型。`providers` 按提供商键同样整条替换。options 的规则未写**规则级** `template` 时沿用文件该模型的规则级 `template`；顶层 `timezone`、`template` 也由 options 覆盖。文件无法解析时按不存在处理，options 仍然生效。
 
 ### 模型键名（对应 opencode.json 的哪一项）
 
@@ -125,6 +125,8 @@ Provider ID 与 LAB 相同即视为该 LAB 的原厂 API；名称不同的可核
 ```
 
 - 每个模型规则可包含多个 `schedules`。每个 schedule 的 `prices` 必需，`windows` 与 `template` 可选。
+- 模型规则还可包含折扣或加价：`discount`（整体因子）与 `discountWindows`（按时间窗的因子），详见[折扣与加价](#折扣与加价)。
+- 模型规则必须至少有一个有效费率：只写 `discount` 而没有 `prices`／`schedules` 的模型规则会被整体丢弃。若只想调整某提供商的全部模型，请在 `providers` 下配置；需要模型级折扣时，规则里仍要给出基础费率。
 - 省略 `schedules`、直接在规则上写 `prices`，等价于一个没有 `windows` 的兜底 schedule，适合单价固定的模型。此简写只使用 `prices`，规则级 `start`／`end`／`days` 会被忽略。
 - 规则同时写了 `schedules` 和 `prices` 时通常以 `schedules` 为准；只有 `schedules` 缺失、不是数组，或其所有项都无法解析时，才回退到规则级 `prices`。
 - `rates` 可作为 `prices` 的别名；在**没有** `windows` 数组的 schedule 上，`start`／`end`／`days` 也可直接写在 schedule 对象上，等价于只含一个 window 的 `windows`。同时写 `windows` 数组时，schedule 级的 `start`／`end`／`days` 会被忽略。
@@ -156,6 +158,58 @@ Provider ID 与 LAB 相同即视为该 LAB 的原厂 API；名称不同的可核
 - 模板把数字放在示例数字的位置：`$0.00`、`￥0.00`、`0.00 credits`、仅数字 `0`；小数位取自示例数字，最多 6 位。也可用显式占位符 `{amount}`，此时固定保留两位小数，示例数字不再决定精度。
 - 缺失金额按同一装饰显示 `-`（如 `$-`、`￥-`、`- credits`）。正金额小于显示精度的一半时使用 `<$0.01` 一类的下限写法，不显示为 0。
 
+### 折扣与加价
+
+折扣与加价只作用于**自定义口径**（三元组第三项），不会改动 OpenCode 报价或内置快照。它们是对配置费率的**乘法因子**：
+
+- `1` 表示原价；小于 `1` 是折扣（`0.8` 按八折计费，`0` 免费）；大于 `1` 是加价（`1.2` 按 120% 计费）。只能是非负有限数字，因此不会出现负费用。
+- 字段名统一为 `discount`（也可用别名 `multiplier`、`factor`）。数值不是百分比：写 `0.8`，不是 `20`。
+
+共四级，同时命中时**相乘**：
+
+| 级别 | 配置位置 | 触发条件 |
+| --- | --- | --- |
+| 提供商整体 | `providers.<provider>.discount` | 该提供商的所有调用 |
+| 提供商时间窗 | `providers.<provider>.discountWindows[]` | 调用创建时间落入匹配的 window |
+| 模型整体 | `models.<key>.discount` | 该模型的所有调用 |
+| 模型时间窗 | `models.<key>.discountWindows[]` | 调用创建时间落入匹配的 window |
+
+```jsonc
+{
+  "timezone": "Asia/Shanghai",
+  "providers": {
+    "acme": {
+      "discount": 0.95,
+      "discountWindows": [
+        { "windows": [{ "start": "00:00", "end": "08:00" }], "discount": 0.5 }
+      ]
+    }
+  },
+  "models": {
+    "acme/coder": {
+      "prices": { "input": 10, "output": 30 },
+      "discount": 0.9,
+      "discountWindows": [
+        { "windows": [{ "start": "09:00", "end": "18:00", "days": [1, 2, 3, 4, 5] }], "discount": 1.1 }
+      ]
+    }
+  }
+}
+```
+
+工作日 10:00 的调用命中提供商整体、模型整体和模型时段，但不命中 `00:00–08:00` 的提供商时段，因子为 `0.95 × 0.9 × 1.1 = 0.9405`，费率按此缩放。凌晨 03:00 的调用改为命中提供商时段而不命中模型时段，因子为 `0.95 × 0.5 × 0.9 = 0.4275`。
+
+规则细节：
+
+- 每个级别最多取**一个**因子：`discountWindows` 按数组顺序检查，第一个命中的生效；没有 `windows` 的条目是兜底。同一级别里多个时段需要同时生效时，把它们合并进同一个条目的 `windows` 数组（数组内是「或」）。不同级别之间才是相乘关系。
+- `providers` 的键是**提供商 ID**（`opencode.json` 中 `providers` 的顶层键，或内置提供商 ID），不是 `provider/model`。查找时先取精确的提供商条目，再用 `*` 补齐它未写的字段（`discount` 与 `discountWindows` 各自独立回退，同名字段整块取值，不逐条合并时段）。模型级 `*` 仍按原有查找顺序生效。
+- **提供商折扣只缩放已经由模型规则给出价格的调用。** 如果某次调用没有匹配的模型规则（没有 `prices`／`schedules`），自定义口径仍记为缺失，折扣不会凭空创造价格。
+- 提供商和模型两级都会作用到同一条调用；不同级别的因子都会相乘，因此可以叠加出很低的等效价格（例如各级都是 `0.1` 时），也可以叠加成加价。插件不做上下限截断，只保证结果非负。
+- 时间窗与费率时段共用顶层 `timezone`，匹配的是**每条消息的创建时间**，规则与[时段与匹配](#时段与匹配)完全一致（含跨午夜、`days` 归属开放日、无效时区回退）。
+- By Model 详细模式的费率行会附带因子，例如 `Custom · Custom · all incoming sizes · 12 calls · 0.72× (28% off)`，加价则显示 `1.25× (25% markup)`；展示的是四级相乘后的**单一**因子，已缩放到每个展示费率。因子为 `1` 时不显示。
+- `discountWindows` 可简写为 `discounts`；条目内也可用 `windows` 数组或直接写 `start`／`end`／`days`。
+- 折扣参与文件与 `options.customPricing` 的合并：同键模型整条替换、同键提供商整条替换，未覆盖的级别保持文件配置。
+
 ### 排查
 
 三元组第三项显示 `-`（无任何调用可计价）或 `partial`（部分调用可计价）时，打开 `/token-usage` 查看 By Model。紧凑模式会在模型行下提示 `Custom price missing for N calls`；详细模式下，每个模型按实际采用的口径与费率分组列出费率行（自定义行以 `Custom · Custom · …` 开头），末尾的 `Unpriced: …` 行给出各口径无法计价的调用数，可直接找到 `Custom` 对应的计数。常见原因：
@@ -165,6 +219,7 @@ Provider ID 与 LAB 相同即视为该 LAB 的原厂 API；名称不同的可核
 - variant 名称与实际调用不一致。键和 variant 都不区分大小写，所以 `#High` 能匹配 `#high`，但 `#fast` 与 `#high`、或目录内置档位（如 `#thinking`、`#pro`）与自定义名称之间是不同的键。
 - 没有兜底 schedule，且消息创建时间落在所有 `windows` 之外。
 - 实际出现了未配置的 token 类别：例如只配了 `input`／`output`，但调用有 `cache write` 用量。
+- 该提供商只配了 `providers.<provider>.discount`，却没有给模型配置 `prices`／`schedules`：折扣只缩放已存在的费率，不会让无价调用变成有价。
 - 文件不是有效 JSON(C)，被整体忽略；或 `options.customPricing` 拼写／层级错误。
 - 规则被 `options.customPricing` 的整条替换覆盖，丢掉了文件里的 `schedules`。
 

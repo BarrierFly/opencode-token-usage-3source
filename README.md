@@ -172,9 +172,19 @@ The config file lives at `~/.config/opencode/opencode-token-usage.json` (honorin
 {
   "timezone": "Asia/Shanghai",
   "template": "$0.00",
+  // Provider-wide discount/markup for every priced call of this provider
+  "providers": {
+    "deepseek": {
+      "discount": 0.9,
+      "discountWindows": [
+        { "windows": [{ "start": "00:00", "end": "08:00" }], "discount": 0.5 }
+      ]
+    }
+  },
   "models": {
     "deepseek/deepseek-v4-flash": {
       "template": "￥0.00",
+      "discount": 0.95,
       "schedules": [
         {
           // Weekday peak; days are ISO weekdays (1=Monday … 7=Sunday), omitted = every day
@@ -199,7 +209,8 @@ The config file lives at `~/.config/opencode/opencode-token-usage.json` (honorin
 - Always including the provider is recommended: it matches only that provider's calls. A bare model ID still works but matches the same ID on any provider, and `*` catches every unmatched model, so both are fallbacks to use sparingly.
 - Schedules use each message's **creation time** in `timezone`: within a day `start <= t < end`, and `start > end` crosses midnight. A missing or invalid timezone falls back to system local time instead of hiding configured prices.
 - The template places the number where its sample number appears: `$0.00`, `￥0.00`, `0.00 credits`, a bare `0`, or an explicit `{amount}` placeholder. Decimal places come from the sample number (up to 6).
-- You can also set `options.customPricing` on the plugin entry in `opencode.json`; its model rules replace the file's rule for the same key (schedules and windows wholesale, not field by field), and both sources merge. A rule without `template` keeps the file's template for that model.
+- You can also set `options.customPricing` on the plugin entry in `opencode.json`; its model rules replace the file's rule for the same key (schedules, windows and discounts wholesale, not field by field), and both sources merge. Provider rules merge per provider key the same way. A model rule without `template` keeps the file's template for that model.
+- Discounts and markups apply only to the custom lens and are **multiplicative factors** on the configured rates: `1` keeps the price, below `1` is a discount (`0.8` charges 80%, `0` is free), and above `1` is a markup (`1.2` charges 120%). The field is `discount`, set at `providers.<provider>` and `models.<key>`; each of those has an always-on factor plus time-window `discountWindows`, and all four levels multiply when they match. A provider factor only scales calls that a model rule already prices.
 - Saving the file is picked up without a restart (the plugin re-reads it when its modification time or size changes). Amounts recompute over recorded calls rather than reconstructing historical bills, and an incomplete category is never treated as zero. Reasoning tokens use `output`; custom pricing has no context tiers.
 
 [Price sources and limitations](docs/pricing.md#自定义价格) documents the full field list, merge and matching rules, and how to diagnose a missing custom price.

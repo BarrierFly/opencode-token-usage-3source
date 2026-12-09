@@ -1,3 +1,11 @@
+# 自定义价格折扣与加价（2026-12-09）
+
+自定义口径新增四级乘法因子：提供商整体、提供商时段、模型整体、模型时段。因子只缩放已由模型规则给出价格的调用，四级命中时相乘；`1` 为原价，小于 `1` 为折扣，大于 `1` 为加价，允许超过 1。因子与费率时段共用顶层 `timezone` 与消息创建时间窗口。By Model 详细模式的费率行在合并因子不为 1 时显示倍率。
+
+本地验证：`npm run lint`、`npm run typecheck`、`npm test`（`test/*.test.ts` 320 项全部通过）与 `npm run build` 通过；`npm pack --dry-run` 输出 0.5.35 的包清单，含 `dist/core/pricing/custom.js`。新增测试覆盖四级叠乘、时段命中与不命中、加价、`0` 因子免费、仅有提供商折扣时仍缺失、非法因子丢弃、`providers` 的 `*` 字段级回退、文件与 options 的整键替换，以及 By Model 的倍率标签与费率分组。
+
+未执行宿主真实冒烟：本次没有在真实 OpenCode 中验证 By Model 费率行的倍率文本渲染，也没有验证文件热更新后的界面刷新；相关结论文本仅来自单元测试与构建，不代表完整集成验证。`npm test` 的 `.mjs` 部分仍因本机 `core.autocrlf=true` 使 `test/release.test.mjs` 的 LF 断言失败，与本次改动无关。
+
 # 简化发布链路（2026-12-03）
 
 旧链路把 CI、发布意图检测和 npm 发布拆成 `ci.yml` → `auto-release.yml`（`workflow_run`）→ `publish.yml` 三个工作流，并用 CI 运行 ID、attempt、artifact ID、源 SHA 和“历史证据搜索”串联。实际故障说明这层间接调度不可靠：

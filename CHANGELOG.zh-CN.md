@@ -6,12 +6,19 @@
 
 价格条目反映对应版本的内置快照，不代表当前费率或提供商账单。当前用法与统计口径见 [README.zh-CN.md](README.zh-CN.md)，历史检查及验证边界见[验证记录](docs/verification.md)。
 
+## [0.5.35] - 2026-12-09
+
+### 新增
+
+- 自定义口径支持折扣与加价。提供商级与模型级各有一个整体 `discount` 和一组按时段的 `discountWindows`，四级同时命中时相乘：`1` 为原价，小于 `1` 为折扣（`0.8` 按八折、`0` 免费），大于 `1` 为加价。因子与费率时段共用按消息创建时间匹配的 window 和 `timezone`，提供商因子只缩放模型规则已给出价格的调用。By Model 详细模式的费率行在因子不为 1 时显示合并后的倍率。
+- `docs/pricing.md` 完整说明自定义价格写法：模型键取自 `opencode.json` 的 `model` 同款 `provider/model` 引用（`providers.<provider>.models` 的键，而非 `modelID` 或 `name`），可加 `#variant`，并支持裸模型 ID 与 `*` 兜底；同时记录合并、匹配规则、折扣级别与自定义价格缺失时的排查方法。
+
 ## [0.5.34] - 2026-12-09
 
 ### 新增
 
 - 费用改为三个互相独立的口径并排显示：`$0.00/$0.00/$0.00`，依次为 OpenCode 当前解析的价格表、插件内置快照和用户自定义价格。三个口径各自为每条 assistant／compaction 消息计价，互不回退；某口径对所有调用都无价格时显示带单位的 `-`（美元 `$-`，自定义沿用其单位），只对部分调用可计价时保留小计并统一标注 `partial`。侧边栏 `Est. Cost`、详情弹窗 Session／By Model 及子代理摘要一致使用该格式，By Model 详细模式按口径分组列出费率与缺失调用数。条目位于 `src/core/pricing/custom.ts`、`src/services/pricing-config.ts` 与 `src/core/usage.ts`。
-- 自定义价格支持逐模型配置多个时段（`HH:MM` 起止、ISO 星期、IANA 时区）的输入、输出、缓存读、缓存写单价，并按每条消息创建时间匹配；单位由模板决定（`$0.00`、`￥0.00`、`0.00 credits`、仅数字或 `{amount}` 占位符），不做汇率换算。配置可放在 `~/.config/opencode/opencode-token-usage.json`（JSONC，按内容变化热更新）或在插件条目的 `options.customPricing` 中，后者逐模型覆盖前者。[docs/pricing.md](docs/pricing.md#自定义价格) 现已完整说明写法：模型键取自 `opencode.json` 的 `model` 同款 `provider/model` 引用（`providers.<provider>.models` 的键，而非 `modelID` 或 `name`），可加 `#variant`，并支持裸模型 ID 与 `*` 兜底；同时记录合并、匹配规则与自定义价格缺失时的排查方法。
+- 自定义价格支持逐模型配置多个时段（`HH:MM` 起止、ISO 星期、IANA 时区）的输入、输出、缓存读、缓存写单价，并按每条消息创建时间匹配；单位由模板决定（`$0.00`、`￥0.00`、`0.00 credits`、仅数字或 `{amount}` 占位符），不做汇率换算。配置可放在 `~/.config/opencode/opencode-token-usage.json`（JSONC，按内容变化热更新）或在插件条目的 `options.customPricing` 中，后者逐模型覆盖前者。
 - 侧边栏累计数字会从屏幕上已有的值滚动到新值。首个完整快照、新出现的行及切换会话直接显示新值。该效果只属于展示层，统计、定价、控制器行为及历史读取均不变。TPS、TTFT 和 Run Time 不做补间，因为它们刷新频繁，较长的动画会一直追不上。
 
 ### 修复
