@@ -22,6 +22,7 @@
 
 ### 变更
 
+- 安装方式改为从 GitHub 获取：`opencode plugin add github:BarrierFly/opencode-token-usage-3source`，或克隆后 `npm ci && npm run build` 并把检出目录加入 `plugins`。本 fork 不再发布到 npm。为了让 Git 安装得到可加载的包，`package.json` 新增 `prepare` 构建脚本（Git 安装只运行 `prepare`，不运行 `prepack`）；已实测从 Git 安装后 `dist/` 与 `.`／`./tui` 入口均可用。README 徽章、悬停链接、其他安装方式与 FAQ 同步指向该仓库。
 - CI 改为对同一份打包 tarball 运行 OpenCode 兼容矩阵：固定宿主 2.0.28（最低）、2.1.4／2.2.7（历史 minor 代表）与 2.3.0（SDK），以及运行时解析的 npm 最近三个稳定版本。固定宿主失败阻止发布；最新稳定版失败单独报告。定时运行的 Latest compatibility 工作流每日检查最新稳定宿主，也可手动触发，并记录实际安装版本及按版本保存的诊断产物。
 
 ## [0.5.13] - 2026-11-28

@@ -3,10 +3,10 @@
 <p align="center">在 OpenCode 2 中查看 token 用量、上下文窗口、估算费用与实时性能。</p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@chenlongapps/opencode-token-usage" target="_blank" rel="noopener noreferrer"><img alt="npm" src="https://img.shields.io/npm/v/%40chenlongapps%2Fopencode-token-usage?style=flat-square&logo=npm" /></a>
-  <a href="https://www.npmjs.com/package/@chenlongapps/opencode-token-usage" target="_blank" rel="noopener noreferrer"><img alt="npm downloads" src="https://img.shields.io/npm/dm/@chenlongapps/opencode-token-usage" /></a>
+  <a href="https://github.com/BarrierFly/opencode-token-usage-3source" target="_blank" rel="noopener noreferrer"><img alt="GitHub" src="https://img.shields.io/badge/github-BarrierFly%2Fopencode--token--usage--3source-181717?style=flat-square&logo=github" /></a>
+  <a href="https://github.com/BarrierFly/opencode-token-usage-3source/stargazers" target="_blank" rel="noopener noreferrer"><img alt="GitHub stars" src="https://img.shields.io/github/stars/BarrierFly/opencode-token-usage-3source?style=flat-square&logo=github" /></a>
   <a href="https://opencode.ai/" target="_blank" rel="noopener noreferrer"><img alt="OpenCode 2" src="https://img.shields.io/badge/OpenCode-2-5A67D8?style=flat-square" /></a>
-  <a href="https://github.com/chenlongapps/opencode-token-usage/actions/workflows/publish.yml" target="_blank" rel="noopener noreferrer"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/chenlongapps/opencode-token-usage/publish.yml?style=flat-square&branch=main&label=ci" /></a>
+  <a href="https://github.com/BarrierFly/opencode-token-usage-3source/actions/workflows/publish.yml" target="_blank" rel="noopener noreferrer"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/BarrierFly/opencode-token-usage-3source/publish.yml?style=flat-square&branch=main&label=ci" /></a>
   <a href="LICENSE" target="_blank" rel="noopener noreferrer"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-yellow?style=flat-square" /></a>
 </p>
 
@@ -15,15 +15,37 @@
   <strong>简体中文</strong>
 </p>
 
-[![OpenCode Token Usage 插件预览](https://raw.githubusercontent.com/chenlongapps/opencode-token-usage/main/docs/assets/opencode-token-usage-preview.webp)](https://www.npmjs.com/package/@chenlongapps/opencode-token-usage)
+[![OpenCode Token Usage 插件预览](https://raw.githubusercontent.com/BarrierFly/opencode-token-usage-3source/main/docs/assets/opencode-token-usage-preview.webp)](https://github.com/BarrierFly/opencode-token-usage-3source)
 
 ### 安装
 
 需要 **OpenCode 2** 和 **Node.js 22+**。已验证宿主版本及 OpenTUI 引擎限制见[兼容性](#兼容性)。
 
+本 fork 从 GitHub 安装，不发布到 npm。OpenCode 会克隆仓库并执行 `prepare` 脚本构建 `dist/`，因此首次安装需要可访问 npm 以获取构建依赖。
+
 ```bash
-opencode plugin add @chenlongapps/opencode-token-usage@latest
+opencode plugin add github:BarrierFly/opencode-token-usage-3source
 ```
+
+也可以克隆到本地构建，再从项目的 `opencode.json(c)` 加载该目录：
+
+```bash
+git clone https://github.com/BarrierFly/opencode-token-usage-3source.git
+cd opencode-token-usage-3source
+npm ci
+npm run build
+```
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    "/absolute/path/to/opencode-token-usage-3source"
+  ]
+}
+```
+
+带 `package.json` 且包含 `name` 与 `exports` 的本地插件目录，会像已发布包一样解析 `.`（服务端）与 `./tui` 入口。修改源码后需重新运行 `npm run build`，再重启 OpenCode（或执行 `opencode service restart`）以加载新构建。
 
 ### 项目简介
 
@@ -54,18 +76,20 @@ opencode plugin add @chenlongapps/opencode-token-usage@latest
 
 ### 其他安装方式
 
-除了上述命令，也可以在项目的 `opencode.json` 或 `opencode.jsonc` 中配置：
+除了上述命令，也可以在项目的 `opencode.json` 或 `opencode.jsonc` 中引用 GitHub 仓库或本地检出目录：
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "@chenlongapps/opencode-token-usage@latest"
+    "github:BarrierFly/opencode-token-usage-3source#main"
   ]
 }
 ```
 
-连接远程服务器时，可将包名加入本机 `~/.config/opencode/cli.json` 的 `plugins`，仅加载终端入口；配置路径遵循 `XDG_CONFIG_HOME`。
+`github:owner/repo#ref` 可固定分支、标签或提交；需要走 HTTPS 或既有 Git 凭据时使用 npm 兼容的 Git URL，如 `git+https://github.com/BarrierFly/opencode-token-usage-3source.git`。本地目录同理：把用 `npm run build` 构建过的检出目录的绝对路径（或以 `./` 开头、相对配置文件解析的路径）填进 `plugins`。
+
+连接远程服务器时，可将同一条目加入本机 `~/.config/opencode/cli.json` 的 `plugins`，仅加载终端入口；配置路径遵循 `XDG_CONFIG_HOME`。
 
 ### 兼容性
 
@@ -191,6 +215,8 @@ npm run build
 npm run test:smoke
 ```
 
+`npm install`／`npm ci` 与 `npm pack` 会执行 `prepare`／`prepack` 构建 `dist/`；从 Git 安装只执行 `prepare`，因此 `opencode plugin add github:BarrierFly/opencode-token-usage-3source` 安装出的包始终包含构建产物。
+
 lint 使用 ESLint 10 Flat Config 及 JavaScript／TypeScript 推荐规则，不引入格式化或 React 规则。检查覆盖源码、测试、脚本和根目录 JavaScript 文件，忽略构建产物、依赖、临时目录及生成的价格快照。可运行 `npm run lint:fix` 自动修复支持的问题。在 Node 22 分支，ESLint 要求 >=22.13；也支持 Node >=24。该开发工具要求不改变插件运行时 Node.js 22+ 的最低要求。
 
 针对提供 `time.firstToken` 的宿主，可运行 `npm run test:smoke -- --performance-only` 验证原生 TTFT/TPS。该专项检查覆盖流式计时、原生页脚、Responses 集中交付／done-only 的历史降级及重开会话后的历史恢复，不能替代完整集成检查。
@@ -221,7 +247,7 @@ OPENCODE_BIN=/absolute/path/to/opencode-2.0.28 npm run test:smoke
 
 `OPENCODE_BIN` 为版本检查、隔离服务端和 TUI 统一选择同一个可执行文件。相对路径以执行命令时的目录为基准解析。smoke 输出和 `result.json` 会记录宿主版本与所选二进制；已测试组合见[验证记录](docs/verification.md)。
 
-从源码加载时，先构建项目，再将仓库绝对路径加入目标项目的 `plugins`。
+从源码加载时，先运行 `npm ci && npm run build`，再将检出目录的绝对路径加入目标项目的 `plugins`；也可直接用 `opencode plugin add github:BarrierFly/opencode-token-usage-3source` 安装该仓库。从 Git 安装会执行 `prepare` 构建脚本，因此不会用到缺失或过期的 `dist/`。
 
 ### 文档
 

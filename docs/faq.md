@@ -6,7 +6,7 @@ Short answers about the **opencode-token-usage** community plugin for OpenCode 2
 
 ## How to track token usage in OpenCode?
 
-Install `@chenlongapps/opencode-token-usage` with `opencode plugin add @chenlongapps/opencode-token-usage`, then restart OpenCode 2. View the **Token Usage** sidebar panel or enter `/usage` to see reported input, output, reasoning and cache tokens. Session totals include descendant subagents; they are not inferred from text length. The plugin requires Node.js 22+, with an OpenTUI engine caveat described in the [README's compatibility section](../README.md#compatibility). See [installation and quick start](../README.md#installation).
+Install this fork from GitHub with `opencode plugin add github:BarrierFly/opencode-token-usage-3source`, or clone it, run `npm ci && npm run build`, and add the checkout's absolute path to `plugins` in `opencode.json(c)`. Then restart OpenCode 2. View the **Token Usage** sidebar panel or enter `/token-usage` to see reported input, output, reasoning and cache tokens. Session totals include descendant subagents; they are not inferred from text length. Installing from Git runs the `prepare` build script, so `dist/` is always built. The plugin requires Node.js 22+, with an OpenTUI engine caveat described in the [README's compatibility section](../README.md#compatibility). See [installation and quick start](../README.md#installation).
 
 ## How to see estimated API costs in OpenCode?
 

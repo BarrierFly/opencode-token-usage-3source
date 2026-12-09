@@ -3,27 +3,49 @@
 <p align="center">Token usage, context window, estimated cost and live performance for OpenCode 2.</p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@chenlongapps/opencode-token-usage" target="_blank" rel="noopener noreferrer"><img alt="npm" src="https://img.shields.io/npm/v/%40chenlongapps%2Fopencode-token-usage?style=flat-square&logo=npm" /></a>
-  <a href="https://www.npmjs.com/package/@chenlongapps/opencode-token-usage" target="_blank" rel="noopener noreferrer"><img alt="npm downloads" src="https://img.shields.io/npm/dm/@chenlongapps/opencode-token-usage" /></a>
+  <a href="https://github.com/BarrierFly/opencode-token-usage-3source" target="_blank" rel="noopener noreferrer"><img alt="GitHub" src="https://img.shields.io/badge/github-BarrierFly%2Fopencode--token--usage--3source-181717?style=flat-square&logo=github" /></a>
+  <a href="https://github.com/BarrierFly/opencode-token-usage-3source/stargazers" target="_blank" rel="noopener noreferrer"><img alt="GitHub stars" src="https://img.shields.io/github/stars/BarrierFly/opencode-token-usage-3source?style=flat-square&logo=github" /></a>
   <a href="https://opencode.ai/" target="_blank" rel="noopener noreferrer"><img alt="OpenCode 2" src="https://img.shields.io/badge/OpenCode-2-5A67D8?style=flat-square" /></a>
-  <a href="https://github.com/chenlongapps/opencode-token-usage/actions/workflows/publish.yml" target="_blank" rel="noopener noreferrer"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/chenlongapps/opencode-token-usage/publish.yml?style=flat-square&branch=main&label=ci" /></a>
+  <a href="https://github.com/BarrierFly/opencode-token-usage-3source/actions/workflows/publish.yml" target="_blank" rel="noopener noreferrer"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/BarrierFly/opencode-token-usage-3source/publish.yml?style=flat-square&branch=main&label=ci" /></a>
   <a href="LICENSE" target="_blank" rel="noopener noreferrer"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-yellow?style=flat-square" /></a>
 </p>
 
 <p align="center">
   <strong>English</strong> |
-  <a href="https://github.com/chenlongapps/opencode-token-usage/blob/main/README.zh-CN.md">简体中文</a>
+  <a href="https://github.com/BarrierFly/opencode-token-usage-3source/blob/main/README.zh-CN.md">简体中文</a>
 </p>
 
-[![OpenCode Token Usage plugin preview](https://raw.githubusercontent.com/chenlongapps/opencode-token-usage/main/docs/assets/opencode-token-usage-preview.webp)](https://www.npmjs.com/package/@chenlongapps/opencode-token-usage)
+[![OpenCode Token Usage plugin preview](https://raw.githubusercontent.com/BarrierFly/opencode-token-usage-3source/main/docs/assets/opencode-token-usage-preview.webp)](https://github.com/BarrierFly/opencode-token-usage-3source)
 
 ### Installation
 
 Requires **OpenCode 2** and **Node.js 22+**. See [Compatibility](#compatibility) for verified host versions and the OpenTUI engine caveat.
 
+This fork is installed from GitHub; it is not published to npm. OpenCode clones the repository and runs the `prepare` script, which builds `dist/`. The first install therefore needs npm network access for the build dependencies.
+
 ```bash
-opencode plugin add @chenlongapps/opencode-token-usage@latest
+opencode plugin add github:BarrierFly/opencode-token-usage-3source
 ```
+
+You can also clone and build locally, then load the directory from your project's `opencode.json(c)`:
+
+```bash
+git clone https://github.com/BarrierFly/opencode-token-usage-3source.git
+cd opencode-token-usage-3source
+npm ci
+npm run build
+```
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    "/absolute/path/to/opencode-token-usage-3source"
+  ]
+}
+```
+
+A local plugin directory whose `package.json` has a `name` and `exports` resolves its `.` (server) and `./tui` entries exactly like a published package. After editing the source, run `npm run build` again and restart OpenCode (or run `opencode service restart`) so the new build loads.
 
 ### Overview
 
@@ -54,18 +76,20 @@ Questions about setup, costs, subagents, reasoning speed or privacy? See the [FA
 
 ### Other installation options
 
-Instead of the command above, add the package to your project's `opencode.json` or `opencode.jsonc`:
+Instead of the command above, add the GitHub repository or a local checkout to your project's `opencode.json` or `opencode.jsonc`:
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "@chenlongapps/opencode-token-usage@latest"
+    "github:BarrierFly/opencode-token-usage-3source#main"
   ]
 }
 ```
 
-For remote sessions, add the package name to `plugins` in your local `~/.config/opencode/cli.json` to load only the terminal entry point. The configuration path follows `XDG_CONFIG_HOME`.
+`github:owner/repo#ref` pins a branch, tag or commit; use an npm-compatible Git URL such as `git+https://github.com/BarrierFly/opencode-token-usage-3source.git` to install through HTTPS or Git credentials. A local directory works the same way: point the entry at the absolute path (or a `./`-relative path, resolved from the config file) of a checkout you built with `npm run build`.
+
+For remote sessions, add the same entry to `plugins` in your local `~/.config/opencode/cli.json` to load only the terminal entry point. The configuration path follows `XDG_CONFIG_HOME`.
 
 ### Compatibility
 
@@ -191,6 +215,8 @@ npm run build
 npm run test:smoke
 ```
 
+`npm install`/`npm ci` and `npm pack` run `prepare`/`prepack`, which build `dist/`. Git installs run only `prepare`, so `opencode plugin add github:BarrierFly/opencode-token-usage-3source` always produces a built package.
+
 Lint uses ESLint 10 Flat Config with the JavaScript/TypeScript recommended rules, without formatting or React rules. It covers source, tests, scripts, and root JavaScript files, excluding build output, dependencies, temporary directories, and the generated price snapshot. Use `npm run lint:fix` for supported automatic fixes. On Node 22, ESLint requires >=22.13; Node >=24 is also supported. This development-tool requirement does not change the plugin's Node.js 22+ runtime minimum.
 
 For native TTFT/TPS checks on a host with `time.firstToken`, run `npm run test:smoke -- --performance-only`. This targeted lane verifies streaming timing, the native footer, the historical fallback for concentrated and done-only Responses delivery, and history restoration after reopening; it does not replace the full integration suite.
@@ -221,7 +247,7 @@ OPENCODE_BIN=/absolute/path/to/opencode-2.0.28 npm run test:smoke
 
 `OPENCODE_BIN` selects the same executable for the version check, isolated server, and TUI. Relative paths resolve from the directory where you run the command. The host version and selected binary are recorded in the smoke output and `result.json`; see the [verification record](docs/verification.md) for tested combinations.
 
-To load the plugin from source, build the project and add the repository's absolute path to `plugins` in the target project.
+To load the plugin from source, run `npm ci && npm run build` and add the checkout's absolute path to `plugins` in the target project, or install the repository directly with `opencode plugin add github:BarrierFly/opencode-token-usage-3source`. Installing from Git runs the `prepare` build script, so a checkout is never used with a stale or missing `dist/`.
 
 ### Documentation
 

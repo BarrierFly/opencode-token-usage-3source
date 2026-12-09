@@ -22,6 +22,7 @@ Price entries reflect the built-in snapshot for that version and do not represen
 
 ### Changed
 
+- Installation is now from GitHub: `opencode plugin add github:BarrierFly/opencode-token-usage-3source`, or clone, run `npm ci && npm run build`, and add the checkout to `plugins`. This fork is no longer published to npm. To make Git installs loadable, `package.json` adds a `prepare` build script (Git installs run `prepare`, not `prepack`); a real Git install was verified to include `dist/` and resolve the `.` and `./tui` entries. README badges, hover links, other installation options and the FAQ now point to this repository.
 - CI now runs an OpenCode compatibility matrix against one packaged tarball: fixed hosts 2.0.28 (minimum), 2.1.4 and 2.2.7 (historical minor representatives) plus 2.3.0 (SDK), and the three newest stable npm hosts resolved at run time. Fixed-host failures block publication; latest-stable failures are reported separately. A scheduled Latest compatibility workflow checks the newest stable hosts daily and can be dispatched manually, recording the installed host and per-version diagnostics.
 
 ## [0.5.13] - 2026-11-28
