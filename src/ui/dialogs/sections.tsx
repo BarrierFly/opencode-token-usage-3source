@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import { For, Show } from "solid-js";
+import type { JSX } from "solid-js";
 import type { ContextUsage, ModelCost, PriceLens, RequestDetails, Summary } from "../../core/types.js";
 import { priceLenses } from "../../core/types.js";
 import { bar, breakdownRows, countLabel, formatCompact, formatCosts, formatRateTier, rateRows, requestRows, summaryRows } from "../presentation.js";
@@ -39,7 +40,7 @@ export function ContextWindowSection(props: {
   context: () => ContextUsage | undefined;
   number: (value: number) => string;
   barWidth: () => number;
-}) {
+}): JSX.Element {
   return (
     <box>
       <text fg={props.theme().base}><b>Context Window</b></text>
@@ -66,7 +67,7 @@ export function LastRequestSection(props: {
   time: () => string | undefined;
   compact: () => boolean;
   pairColumns: () => boolean;
-}) {
+}): JSX.Element {
   return (
     <box>
       <box flexDirection="row" justifyContent="space-between" gap={2}>
@@ -88,7 +89,7 @@ export function ContextBreakdownSection(props: {
   detailed: () => boolean;
   number: (value: number) => string;
   barWidth: () => number;
-}) {
+}): JSX.Element {
   return (
     <box>
       <box flexDirection="row" justifyContent="space-between" gap={2}>
@@ -116,7 +117,7 @@ export function SessionSection(props: {
   summary: () => Summary | undefined;
   runtime: () => string | undefined;
   detailed: () => boolean;
-}) {
+}): JSX.Element {
   return (
     <box>
       <text fg={props.theme().base}><b>Session</b></text>
@@ -152,7 +153,7 @@ export function ByModelSection(props: {
   detailed: () => boolean;
   number: (value: number) => string;
   pairColumns: () => boolean;
-}) {
+}): JSX.Element {
   return (
     <box>
       <text fg={props.theme().base}><b>By Model</b></text>

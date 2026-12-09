@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import { createEffect, createMemo, For, Show } from "solid-js";
-import type { Accessor } from "solid-js";
+import type { Accessor, JSX } from "solid-js";
 import type { UsageState } from "../../services/controller.js";
 import { formatStatus, usageRows } from "../presentation.js";
 import { createClickHandlers, createHover } from "./click.js";
@@ -27,7 +27,7 @@ function UsageRow(props: {
   performanceStart: Accessor<number>;
   rows: Accessor<readonly (readonly [string, string])[]>;
   theme: Plugin.Context["theme"];
-}) {
+}): JSX.Element {
   const value = createMemo(() => props.rows().find(([label]) => label === props.label)?.[1] ?? "");
 
   return (
@@ -48,7 +48,7 @@ export function UsageView(props: {
   sessionID?: string;
   hideTitle?: boolean;
   openDetails?: () => void;
-}) {
+}): JSX.Element {
   const titleClick = createClickHandlers(
     () => props.openDetails?.(),
     () => !!props.context.renderer.getSelection()?.getSelectedText(),

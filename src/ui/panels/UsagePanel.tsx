@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import { createEffect, createSignal, onCleanup } from "solid-js";
+import type { JSX } from "solid-js";
 import type { PerformanceMonitor } from "../../services/performance-monitor.js";
 import { UsageController } from "../../services/controller.js";
 import type { UsageState } from "../../services/controller.js";
@@ -16,7 +17,7 @@ export function UsagePanel(props: {
   register: (controller: UsageController) => () => void;
   open: (sessionID: string) => void;
   customPricing?: () => CustomPricing | undefined;
-}) {
+}): JSX.Element {
   const [state, setState] = createSignal<UsageState>({ status: "loading" });
   const controller = new UsageController(
     createSource(props.context.client),

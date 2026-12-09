@@ -1,14 +1,21 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import { useTerminalDimensions } from "@opentui/solid";
 import type { ScrollBoxRenderable } from "@opentui/core";
+import type { JSX } from "solid-js";
 import type { UsageState } from "../../services/controller.js";
 import { createHover } from "../components/click.js";
 import { UsageView } from "../components/UsageView.js";
 
+/**
+ * The explicit return type keeps declaration emit portable: this module does
+ * not otherwise import `solid-js`, so an inferred `JSX.Element` would be named
+ * through a non-portable path (for example when the checkout sits under a
+ * `node_modules` directory) and fail with TS2742.
+ */
 export function ChildUsageDialog(props: {
   context: Plugin.Context;
   state: () => UsageState;
-}) {
+}): JSX.Element {
   const dimensions = useTerminalDimensions();
   const hover = createHover();
   let scroll: ScrollBoxRenderable | undefined;

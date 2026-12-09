@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import { useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import type { JSX } from "solid-js";
 import type { PerformanceMonitor } from "../../services/performance-monitor.js";
 import { fitUsageSummary, formatCosts, formatRunTime, formatTokens, formatTps } from "../presentation.js";
 import { createHover } from "../components/click.js";
@@ -18,7 +19,7 @@ export function ChildUsageLauncher(props: {
   register: (controller: UsageController) => () => void;
   open: (state: () => UsageState) => void;
   customPricing?: () => CustomPricing | undefined;
-}) {
+}): JSX.Element {
   const [state, setState] = createSignal<UsageState>({ status: "loading" });
   const controller = new UsageController(
     createSource(props.context.client),
