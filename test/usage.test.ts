@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { builtInPrice, freeReferencePrice } from "../src/core/pricing/pricing.js";
 import { contextUsage, estimate, modelKey, normalize, requestDetails, summarize, summarizeModels } from "../src/core/usage.js";
-import type { ModelRef, Price, UsageMessage } from "../src/core/types.js";
-import { bar, countLabel, fitUsageSummary, formatCompact, formatCost, formatDuration, formatEstimatedCost, formatRate, formatRateTier, formatRunTime, formatTokens, formatTps, rateRows, requestRows, summaryRows, usageRows } from "../src/ui/presentation.js";
+import type { ModelRef, Price, UsageMessage, CostStatus, Costs } from "../src/core/types.js";
+import { bar, countLabel, fitUsageSummary, formatCompact, formatCosts, formatDuration, formatLensCosts, formatRate, formatRateTier, formatRunTime, formatTokens, formatTps, rateRows, requestRows, summaryRows, usageRows } from "../src/ui/presentation.js";
 
 const price: Price = { input: 2, output: 8, cache: { read: 0.2, write: 3 } };
 const model = { providerID: "test", id: "model" };
@@ -37,8 +37,11 @@ test("five disjoint categories, per-message model cost, cache rate, and message 
   assert.equal(value.total, 1160);
   assert.equal(value.cacheRate, 600 / 1100);
   assert.equal(usageRows(value).find(([label]) => label === "Cache Rate")?.[1], "54.5%");
-  assert.ok(Math.abs(value.cost - 0.0018) < 1e-12);
-  assert.equal(value.costStatus, "complete");
+  assert.ok(Math.abs(value.costs.opencode.cost - 0.0018) < 1e-12);
+  assert.equal(value.costs.opencode.status, "complete");
+  // The "test/model" identity is not in the packaged snapshot or custom config.
+  assert.equal(value.costs.builtin.status, "unavailable");
+  assert.equal(value.costs.custom.status, "unavailable");
 });
 
 test("steps count every assistant message across the tree and lead the panel", () => {
@@ -73,8 +76,8 @@ test("zero input, missing and invalid fields hide zero-value rows", () => {
   const empty = summarize([]);
   assert.equal(empty.cacheRate, 0);
   assert.equal(empty.total, 0);
-  assert.equal(empty.cost, 0);
-  assert.equal(empty.costStatus, "empty");
+  assert.equal(empty.costs.opencode.cost, 0);
+  assert.equal(empty.costs.opencode.status, "empty");
   assert.equal(usageRows(empty).length, 7);
   assert.equal(usageRows(empty).find(([label]) => label === "Cache Rate")?.[1], "0.0%");
   assert.ok(!usageRows(empty).some(([label]) => label === "Cache Write"));
@@ -121,14 +124,14 @@ test("cache write stays conditional while confirmed free cost displays as zero",
     priced({ id: "paid", type: "assistant", tokens: { input: 100 } }),
   ], catalog());
   assert.ok(!usageRows(paidWithoutCache).some(([label]) => label === "Cache Write"));
-  assert.equal(usageRows(paidWithoutCache).find(([label]) => label === "Est. Cost")?.[1], "<$0.001");
+  assert.equal(usageRows(paidWithoutCache).find(([label]) => label === "Est. Cost")?.[1], "<$0.01/$-/$-");
 
   const freePrice: Price = { input: 0, output: 0, cache: { read: 0, write: 0 } };
   const freeWithCache = summarize([
     { id: "free", type: "assistant", model, tokens: { cache: { write: 100 } } },
   ], catalog([freePrice]));
   assert.equal(usageRows(freeWithCache).find(([label]) => label === "Cache Write")?.[1], "100");
-  assert.equal(usageRows(freeWithCache).find(([label]) => label === "Est. Cost")?.[1], "$0.00");
+  assert.equal(usageRows(freeWithCache).find(([label]) => label === "Est. Cost")?.[1], "$0.00/$-/$-");
 });
 
 test("ordinary, cache, and reasoning prices are per million tokens", () => {
@@ -169,9 +172,10 @@ test("model reasoning rates follow strict context tiers rather than array order"
       id: "reasoned", type: "assistant", tokens: { input, output: 10, reasoning: 20, cache: { read } },
     })];
     const group = summarizeModels(messages, catalog(tiers))[0]!;
-    assert.equal(group.costStatus, "complete");
-    assert.equal(group.cost, (input * inputRate + 10 * outputRate + 20 * reasoningRate + read * 0.1) / 1_000_000);
-    assert.equal(group.cost, summarize(messages, catalog(tiers)).cost);
+    assert.equal(group.costs.opencode.status, "complete");
+    const expected = (input * inputRate + 10 * outputRate + 20 * reasoningRate + read * 0.1) / 1_000_000;
+    assert.equal(group.costs.opencode.cost, expected);
+    assert.equal(group.costs.opencode.cost, summarize(messages, catalog(tiers)).costs.opencode.cost);
     assert.equal(group.appliedRates[0]?.lowerExclusive, lowerExclusive);
     assert.equal(group.appliedRates[0]?.rates.reasoning, reasoningRate);
   }
@@ -186,29 +190,39 @@ test("free prices are distinct from missing prices and absent applicable tiers",
   assert.deepEqual(estimate(normalize({ input: 10 }), [{ input: 2 }]), { cost: 0.00002, defaultPrice: false });
 });
 
-test("OpenCode prices win, official prices fill gaps, and message-recorded cost is ignored", () => {
+test("each lens prices independently; message-recorded cost is ignored", () => {
   const officialModel = { providerID: "gateway", id: "openai/gpt-5.6-luna" };
   const usage: UsageMessage = { id: "official", type: "assistant", model: officialModel, cost: 999, tokens: { input: 1_000_000 } };
   const expected = estimate(normalize(usage.tokens), snapshotPrices(officialModel)).cost;
   const complete = summarize([usage]);
-  assert.equal(complete.cost, expected);
-  assert.equal(complete.costStatus, "complete");
-  assert.equal(usageRows(complete).find(([label]) => label === "Est. Cost")?.[1], formatEstimatedCost(expected, "complete"));
+  // No OpenCode catalog entry, so only the built-in snapshot prices this call.
+  assert.equal(complete.costs.opencode.status, "unavailable");
+  assert.equal(complete.costs.builtin.cost, expected);
+  assert.equal(complete.costs.builtin.status, "complete");
+  assert.equal(complete.costs.custom.status, "unavailable");
+  assert.equal(usageRows(complete).find(([label]) => label === "Est. Cost")?.[1], formatCosts(complete.costs));
+  assert.equal(formatLensCosts(complete.costs), `$-/$${expected.toFixed(2)}/$-`);
 
+  // An OpenCode catalog entry fills its own lens without changing the other two.
   const runtime = new Map([[modelKey(officialModel), [{ input: 3 }]]]);
-  assert.equal(summarize([usage], runtime).cost, 3);
+  const priced = summarize([usage], runtime);
+  assert.equal(priced.costs.opencode.cost, 3);
+  assert.equal(priced.costs.builtin.cost, expected);
 
   const unavailable = summarize([{ id: "missing", type: "assistant", model: { providerID: "test", id: "unknown" }, tokens: { input: 10 } }]);
-  assert.equal(unavailable.costStatus, "unavailable");
-  assert.equal(usageRows(unavailable).find(([label]) => label === "Est. Cost")?.[1], "—");
+  assert.equal(unavailable.costs.opencode.status, "unavailable");
+  assert.equal(usageRows(unavailable).find(([label]) => label === "Est. Cost")?.[1], "$-/$-/$-");
 
   const partial = summarize([
     usage,
     { id: "missing", type: "assistant", model: { providerID: "test", id: "unknown" }, tokens: { input: 10 } },
   ]);
-  assert.equal(partial.cost, expected);
-  assert.equal(partial.costStatus, "partial");
-  assert.equal(usageRows(partial).find(([label]) => label === "Est. Cost")?.[1], formatEstimatedCost(expected, "partial"));
+  assert.equal(partial.costs.builtin.cost, expected);
+  // One priced and one unpriced call in the same lens keeps the subtotal and marks partial.
+  assert.equal(partial.costs.builtin.status, "partial");
+  assert.equal(partial.costs.custom.status, "unavailable");
+  assert.equal(usageRows(partial).find(([label]) => label === "Est. Cost")?.[1], formatCosts(partial.costs));
+  assert.match(formatCosts(partial.costs), / · partial$/);
 });
 
 test("mixed-model trees price every message with its own model", () => {
@@ -222,8 +236,9 @@ test("mixed-model trees price every message with its own model", () => {
     { id: "fast", type: "assistant", model: fast, tokens: { input: 1_000_000, output: 1_000_000 } },
     { id: "strong", type: "assistant", model: strong, tokens: { input: 1_000_000, output: 1_000_000 } },
   ], prices);
-  assert.equal(summary.cost, 33);
-  assert.equal(summary.costStatus, "complete");
+  assert.equal(summary.costs.opencode.cost, 33);
+  assert.equal(summary.costs.opencode.status, "complete");
+  assert.equal(summary.costs.builtin.status, "unavailable");
 });
 
 test("model cost rows reconcile with tree cost across runtime, official, free and missing prices", () => {
@@ -246,23 +261,28 @@ test("model cost rows reconcile with tree cost across runtime, official, free an
   ];
   const tree = summarize(messages, catalog);
   const models = summarizeModels(messages, catalog);
-  assert.equal(tree.costStatus, "partial");
-  assert.equal(models.reduce((sum, value) => sum + value.cost, 0), tree.cost);
-  assert.deepEqual(models.map(({ model, costStatus, calls }) => [model, costStatus, calls]).sort(), [
-    ["test/priced", "partial", 3], ["gateway/gpt-5.6-luna", "complete", 1],
+  const lens = (lens: "opencode" | "builtin" | "custom") => ({
+    cost: models.reduce((sum, value) => sum + value.costs[lens].cost, 0),
+  });
+  assert.equal(tree.costs.opencode.status, "partial");
+  assert.equal(lens("opencode").cost, tree.costs.opencode.cost);
+  assert.equal(lens("builtin").cost, tree.costs.builtin.cost);
+  assert.equal(lens("custom").cost, tree.costs.custom.cost);
+  assert.deepEqual(models.map(({ model, costs, calls }) => [model, costs.opencode.status, calls]).sort(), [
+    ["test/priced", "partial", 3], ["gateway/gpt-5.6-luna", "unavailable", 1],
     ["test/free", "complete", 1], ["Unknown model", "unavailable", 1],
   ].sort());
   const runtimeRow = models.find(row => row.model === modelKey(runtime))!;
   const fallbackRow = models.find(row => row.model === modelKey(fallback))!;
-  assert.equal(runtimeRow.cost, 3);
+  assert.equal(runtimeRow.costs.opencode.cost, 3);
   assert.equal(runtimeRow.tokens, 1_500_100);
-  assert.equal(fallbackRow.cost, estimate(normalize({ input: 1_000_000 }), snapshotPrices(fallback)).cost);
-  assert.equal(formatEstimatedCost(runtimeRow.cost, runtimeRow.costStatus), "$3.00 · partial");
+  assert.equal(fallbackRow.costs.builtin.cost, estimate(normalize({ input: 1_000_000 }), snapshotPrices(fallback)).cost);
+  assert.equal(fallbackRow.costs.opencode.status, "unavailable");
+  assert.equal(formatCosts(runtimeRow.costs), "$3.00/$-/$- · partial");
   const freeRow = models.find(row => row.model === modelKey(free))!;
-  assert.equal(formatEstimatedCost(freeRow.cost, freeRow.costStatus), "$0.00");
+  assert.equal(formatCosts(freeRow.costs), "$0.00/$-/$-");
   const unknownRow = models.find(row => row.model === "Unknown model")!;
-  assert.equal(formatEstimatedCost(unknownRow.cost, unknownRow.costStatus), "—");
-  assert.ok(models.every((row, index) => index === 0 || models[index - 1]!.cost >= row.cost));
+  assert.equal(formatCosts(unknownRow.costs), "$-/$-/$-");
   assert.deepEqual(summarizeModels([]), []);
 });
 
@@ -282,16 +302,18 @@ test("model rate groups reflect the source and context tier actually used by eac
   ];
   const group = summarizeModels(messages, runtime)[0]!;
   const tree = summarize(messages, runtime);
-  assert.equal(group.cost, tree.cost);
-  assert.equal(group.costStatus, "complete");
-  assert.equal(group.unpricedCalls, 0);
-  assert.equal(group.appliedRates.length, 3);
-  const base = group.appliedRates.find(rate => rate.source === "OpenCode" && rate.lowerExclusive === undefined)!;
-  const tier = group.appliedRates.find(rate => rate.source === "OpenCode" && rate.lowerExclusive === 100)!;
-  const fallback = group.appliedRates.find(rate => rate.source === "Built-in snapshot")!;
+  assert.equal(group.costs.opencode.cost, tree.costs.opencode.cost);
+  assert.equal(group.costs.builtin.status, "complete");
+  // Two calls use a token category the runtime table leaves unpriced; the
+  // built-in snapshot covers all five.
+  assert.equal(group.unpriced.opencode, 2);
+  assert.equal(group.unpriced.builtin, 0);
+  const base = group.appliedRates.find(rate => rate.lens === "opencode" && rate.lowerExclusive === undefined)!;
+  const tier = group.appliedRates.find(rate => rate.lens === "opencode" && rate.lowerExclusive === 100)!;
+  const fallback = group.appliedRates.find(rate => rate.lens === "builtin")!;
   assert.equal(base.calls, 2);
   assert.equal(tier.calls, 1);
-  assert.equal(fallback.calls, 2);
+  assert.equal(fallback.calls, 5);
   assert.equal(formatRateTier(base), "≤100 incoming");
   assert.equal(formatRateTier(tier), ">100 incoming");
   assert.equal(formatRateTier(fallback), "≤272,000 incoming");
@@ -313,10 +335,10 @@ test("selectable billing modes do not inherit the SDK's base model tariff", () =
   const usage: UsageMessage = { id: "billing-variant", type: "assistant", model, tokens };
   const fast = { ...model, variant: "fast" };
   const expected = estimate(normalize(tokens), snapshotPrices(fast)).cost;
-  assert.equal(summarize([{ ...usage, model: fast }], prices).cost, expected);
+  assert.equal(summarize([{ ...usage, model: fast }], prices).costs.builtin.cost, expected);
   assert.equal(summarizeModels([{ ...usage, model: fast }], prices)[0]?.appliedRates[0]?.source, "Built-in snapshot");
-  assert.equal(summarize([{ ...usage, model: pricedSKU }], prices).cost, 7);
-  assert.equal(summarize([{ ...usage, model: { ...model, variant: "high" } }], prices).cost, 1);
+  assert.equal(summarize([{ ...usage, model: pricedSKU }], prices).costs.opencode.cost, 7);
+  assert.equal(summarize([{ ...usage, model: { ...model, variant: "high" } }], prices).costs.opencode.cost, 1);
 });
 
 test("rate details keep free, unavailable, and partial calls distinct", () => {
@@ -328,15 +350,15 @@ test("rate details keep free, unavailable, and partial calls distinct", () => {
   ];
   const groups = summarizeModels(messages, new Map([[modelKey(model), [{ input: 0, cache: { read: 0 } }]]]));
   assert.equal(groups[0]?.model, "test/free-input");
-  assert.equal(groups[0]?.costStatus, "partial");
-  assert.equal(groups[0]?.unpricedCalls, 1);
+  assert.equal(groups[0]?.costs.opencode.status, "partial");
+  assert.equal(groups[0]?.unpriced.opencode, 1);
   assert.equal(groups[0]?.appliedRates[0]?.source, "OpenCode");
   assert.deepEqual(rateRows(groups[0]!.appliedRates[0]!), [
     ["Input", "$0.00"], ["Output", "—"], ["Reasoning", "—"],
     ["Cache Read", "$0.00"], ["Cache Write", "—"],
   ]);
   assert.equal(groups[1]?.model, "Unknown model");
-  assert.equal(groups[1]?.unpricedCalls, 1);
+  assert.equal(groups[1]?.unpriced.opencode, 1);
   assert.deepEqual(groups[1]?.appliedRates, []);
   assert.equal(formatRate(0.006), "$0.006");
   assert.equal(formatRate(1e-14), "$1.00e-14");
@@ -345,35 +367,40 @@ test("rate details keep free, unavailable, and partial calls distinct", () => {
   assert.equal(formatRateTier({ lowerExclusive: undefined, upperInclusive: undefined }), "all incoming sizes");
 });
 
-test("incomplete OpenCode prices fall back as a whole and complete zero prices are preserved", () => {
+test("an incomplete OpenCode price leaves that lens unavailable without hiding the built-in one", () => {
   const officialModel = { providerID: "gateway", id: "gpt-5.6-luna" };
   const usage: UsageMessage = { id: "fallback", type: "compaction", model: officialModel, tokens: { input: 1_000_000, output: 1_000_000 } };
   const expected = estimate(normalize(usage.tokens), snapshotPrices(officialModel)).cost;
   const incomplete = new Map([[modelKey(officialModel), [{ input: 9 }]]]);
-  assert.equal(summarize([usage], incomplete).cost, expected);
+  const partial = summarize([usage], incomplete);
+  // A schedule missing the used output rate cannot price this call at all.
+  assert.equal(partial.costs.opencode.cost, 0);
+  assert.equal(partial.costs.opencode.status, "unavailable");
+  assert.equal(partial.costs.builtin.cost, expected);
+  assert.equal(partial.costs.builtin.status, "complete");
   const free = new Map([[modelKey(officialModel), [{ input: 0, output: 0 }]]]);
-  assert.equal(summarize([usage], free).cost, 0);
-  assert.equal(summarize([usage], free).costStatus, "complete");
+  assert.equal(summarize([usage], free).costs.opencode.cost, 0);
+  assert.equal(summarize([usage], free).costs.opencode.status, "complete");
 });
 
 test("an OpenCode zero for the used token category never becomes a paid fallback", () => {
   const model = { providerID: "gateway", id: "gpt-5.6-luna" };
   const usage: UsageMessage = { id: "zero", type: "assistant", model, tokens: { input: 1_000_000 } };
   const freeRuntime = new Map([[modelKey(model), [{ input: 0 }]]]);
-  assert.equal(summarize([usage], freeRuntime).cost, 0);
-  assert.equal(summarize([usage], freeRuntime).costStatus, "complete");
+  assert.equal(summarize([usage], freeRuntime).costs.opencode.cost, 0);
+  assert.equal(summarize([usage], freeRuntime).costs.opencode.status, "complete");
   assert.equal(summarizeModels([usage], freeRuntime)[0]?.appliedRates[0]?.source, "OpenCode");
 
   const paidRuntime = new Map([[modelKey(model), [{ input: 3 }]]]);
-  assert.equal(summarize([usage], paidRuntime).cost, 3);
+  assert.equal(summarize([usage], paidRuntime).costs.opencode.cost, 3);
 
   const cacheModel = { providerID: "gateway", id: "qwen3.8-27b" }; // Reviewed override has no cache-write rate.
   const cacheUsage: UsageMessage = {
     id: "unpriced-cache-write", type: "assistant", model: cacheModel, tokens: { cache: { write: 1_000_000 } },
   };
   const freeCacheWrite = new Map([[modelKey(cacheModel), [{ cache: { write: 0 } }]]]);
-  assert.equal(summarize([cacheUsage], freeCacheWrite).cost, 0);
-  assert.equal(summarize([cacheUsage], freeCacheWrite).costStatus, "complete");
+  assert.equal(summarize([cacheUsage], freeCacheWrite).costs.opencode.cost, 0);
+  assert.equal(summarize([cacheUsage], freeCacheWrite).costs.opencode.status, "complete");
   assert.equal(summarizeModels([cacheUsage], freeCacheWrite)[0]?.appliedRates[0]?.source, "OpenCode");
 });
 
@@ -390,9 +417,9 @@ test("runtime zero prices for models without a manufacturer fallback display as 
     tokens: { input: 1_000, output: 100 },
   }));
   const summary = summarize(messages, prices);
-  assert.equal(summary.cost, 0);
-  assert.equal(summary.costStatus, "complete");
-  assert.equal(usageRows(summary).find(([label]) => label === "Est. Cost")?.[1], "$0.00");
+  assert.equal(summary.costs.opencode.cost, 0);
+  assert.equal(summary.costs.opencode.status, "complete");
+  assert.equal(usageRows(summary).find(([label]) => label === "Est. Cost")?.[1], "$0.00/$-/$-");
 });
 
 test("verified Free usage is counted in the tree total and labelled separately in By Model", () => {
@@ -409,20 +436,27 @@ test("verified Free usage is counted in the tree total and labelled separately i
   ];
   const runtime = new Map([[modelKey(model), [freePrice]], [modelKey(paid), [{ input: 1, output: 1 }]]]);
   const summary = summarize(messages, runtime);
-  assert.equal(summary.cost, 2 + reference);
-  assert.equal(summary.costStatus, "complete");
-  assert.equal(usageRows(summary).find(([label]) => label === "Est. Cost")?.[1], formatEstimatedCost(2 + reference, "complete"));
+  // OpenCode prices each call independently: the free SKU stays zero and the paid SKU costs 2.
+  assert.equal(summary.costs.opencode.cost, 2);
+  assert.equal(summary.costs.opencode.status, "complete");
+  // The built-in lens also prices both calls: the Free SKU via its verified
+  // paid reference and the paid SKU via the packaged snapshot.
+  assert.equal(summary.costs.builtin.cost, 2 * reference);
+  assert.equal(summary.costs.builtin.status, "complete");
+  assert.equal(usageRows(summary).find(([label]) => label === "Est. Cost")?.[1], formatCosts(summary.costs));
   const row = summarizeModels(messages, runtime).find(row => row.model === modelKey(model))!;
-  assert.equal(row.cost, reference);
-  assert.equal(row.appliedRates[0]?.source, "Free usage reference");
-  assert.equal(summarize(messages.slice(0, 1)).cost, reference);
+  assert.equal(row.costs.builtin.cost, reference);
+  assert.equal(row.appliedRates.find(rates => rates.lens === "builtin")?.source, "Free usage reference");
+  assert.equal(summarize(messages.slice(0, 1)).costs.builtin.cost, reference);
   const nonzero = new Map([[modelKey(model), [{ input: 9, output: 11 }]]]);
-  assert.equal(summarize(messages.slice(0, 1), nonzero).cost, 20);
+  assert.equal(summarize(messages.slice(0, 1), nonzero).costs.opencode.cost, 20);
   const writeOnly: UsageMessage = { id: "write", type: "assistant", model, tokens: { cache: { write: 1_000_000 } } };
   const writeEstimate = estimate(normalize(writeOnly.tokens), snapshotPrices(paid));
   const writeRow = summarizeModels([writeOnly], runtime)[0]!;
-  assert.equal(writeRow.appliedRates[0]?.source, writeEstimate.defaultPrice ? "OpenCode" : "Free usage reference");
-  assert.equal(writeRow.cost, writeEstimate.defaultPrice ? 0 : writeEstimate.cost);
+  // The paid snapshot has no cache-write rate, so the built-in lens cannot price it either.
+  assert.equal(writeEstimate.defaultPrice, true);
+  assert.equal(writeRow.costs.builtin.status, "unavailable");
+  assert.deepEqual(writeRow.appliedRates.filter(rates => rates.lens === "builtin"), []);
 });
 
 test("only a reviewed endpoint-specific zero exception can replace complete OpenCode zero", () => {
@@ -437,13 +471,13 @@ test("only a reviewed endpoint-specific zero exception can replace complete Open
     { id: "unknown-write", type: "compaction", model: direct, tokens: { cache: { write: 1_000_000 } } },
   ];
   const rows = summarizeModels(messages, runtime);
-  assert.equal(rows.find(row => row.model === modelKey(direct))?.cost, estimate(normalize(tokens), snapshotPrices(direct)).cost);
-  assert.equal(rows.find(row => row.model === modelKey(direct))?.costStatus, "partial");
-  assert.equal(rows.find(row => row.model === modelKey(direct))?.unpricedCalls, 1);
-  assert.equal(rows.find(row => row.model === modelKey(gateway))?.cost, 0);
-  assert.equal(rows.find(row => row.model === modelKey(gateway))?.appliedRates[0]?.source, "OpenCode");
+  assert.equal(rows.find(row => row.model === modelKey(direct))?.costs.builtin.cost, estimate(normalize(tokens), snapshotPrices(direct)).cost);
+  assert.equal(rows.find(row => row.model === modelKey(direct))?.costs.builtin.status, "partial");
+  assert.equal(rows.find(row => row.model === modelKey(direct))?.unpriced.builtin, 1);
+  assert.equal(rows.find(row => row.model === modelKey(gateway))?.costs.opencode.cost, 0);
+  assert.equal(rows.find(row => row.model === modelKey(gateway))?.appliedRates.find(rates => rates.lens === "opencode")?.source, "OpenCode");
   const paid = new Map([[modelKey(direct), [{ input: 9, output: 10 }]]]);
-  assert.equal(summarize(messages.slice(0, 1), paid).cost, 19);
+  assert.equal(summarize(messages.slice(0, 1), paid).costs.opencode.cost, 19);
   const freeWrite = new Map([[modelKey(direct), [{ input: 9, output: 10, cache: { write: 0 } }]]]);
   assert.equal(summarizeModels(messages.slice(2), freeWrite)[0]?.appliedRates[0]?.source, "OpenCode");
 });
@@ -460,8 +494,8 @@ test("first-party fallback keeps distinct reasoning and unknown cache-write bill
     id: "reasoned", type: "assistant", model: qwen,
     tokens,
   }]);
-  assert.equal(priced.cost, estimate(normalize(tokens), prices).cost);
-  assert.equal(priced.costStatus, "complete");
+  assert.equal(priced.costs.builtin.cost, estimate(normalize(tokens), prices).cost);
+  assert.equal(priced.costs.builtin.status, "complete");
   assert.equal(summarizeModels([{
     id: "reasoned", type: "assistant", model: qwen,
     tokens,
@@ -471,24 +505,36 @@ test("first-party fallback keeps distinct reasoning and unknown cache-write bill
     id: "write", type: "assistant", model: { providerID: "alibaba", id: "qwen3.8-27b" },
     tokens: { cache: { write: 1_000_000 } },
   }]);
-  assert.equal(unknownWrite.costStatus, "unavailable");
+  assert.equal(unknownWrite.costs.builtin.status, "unavailable");
 });
 
-test("comma grouping, rounding boundaries and dollar display", () => {
+test("comma grouping and rounding boundaries", () => {
   for (const [number, expected] of [
     [0, "0"], [999, "999"], [1000, "1,000"], [1200, "1,200"], [125000, "125,000"],
     [999949, "999,949"], [999950, "999,950"], [999999, "999,999"],
     [1_000_000, "1,000,000"], [1_500_000, "1,500,000"],
     [1200.4, "1,200"], [1200.5, "1,201"],
   ] as const) assert.equal(formatTokens(number), expected);
-  assert.equal(formatCost(0), "$0.00");
-  assert.equal(formatCost(0.00001), "<$0.001");
-  assert.equal(formatCost(0.000999), "<$0.001");
-  assert.equal(formatCost(0.001), "$0.001");
-  assert.equal(formatCost(0.00504), "$0.005");
-  assert.equal(formatCost(0.01), "$0.010");
-  assert.equal(formatCost(0.0101), "$0.01");
-  assert.equal(formatCost(1.234), "$1.23");
+});
+
+test("three-lens cost strings round to the visible precision and mark missing and partial lenses", () => {
+  const costs = (opencode: [number, CostStatus], builtin: [number, CostStatus], custom: [number, CostStatus], template = "$0.00"): Costs => ({
+    opencode: { cost: opencode[0], status: opencode[1] },
+    builtin: { cost: builtin[0], status: builtin[1] },
+    custom: { cost: custom[0], status: custom[1] },
+    template,
+  });
+  assert.equal(formatLensCosts(costs([0.22, "complete"], [0.004, "complete"], [0, "unavailable"])), "$0.22/<$0.01/$-");
+  assert.equal(formatLensCosts(costs([3, "partial"], [0, "complete"], [0, "empty"])), "$3.00/$0.00/$0.00");
+  assert.equal(formatLensCosts(costs([0, "unavailable"], [0, "unavailable"], [0, "unavailable"])), "$-/$-/$-");
+  // A partial lens keeps its subtotal; the flag is appended once by formatCosts.
+  assert.equal(formatCosts(costs([1, "partial"], [2, "partial"], [0, "complete"])), "$1.00/$2.00/$0.00 · partial");
+  assert.equal(formatCosts(costs([1, "complete"], [2, "complete"], [3, "complete"])), "$1.00/$2.00/$3.00");
+  // Custom template decorations carry through the custom lens only.
+  assert.equal(formatLensCosts(costs([0, "unavailable"], [0, "unavailable"], [42.5, "complete"], "￥0.00")), "$-/$-/￥42.50");
+  assert.equal(formatLensCosts(costs([0, "unavailable"], [0, "unavailable"], [12, "complete"], "0.00 credits")), "$-/$-/12.00 credits");
+  assert.equal(formatLensCosts(costs([0, "unavailable"], [0, "unavailable"], [7, "complete"], "{amount}")), "$-/$-/7.00");
+  assert.equal(formatLensCosts(costs([0, "unavailable"], [0, "unavailable"], [0, "unavailable"], "￥0.00")), "$-/$-/￥-");
 });
 
 test("context row leads the panel and carries the percentage inline", () => {
@@ -508,7 +554,7 @@ test("context row leads the panel and carries the percentage inline", () => {
     ["Cache Read", "0"],
     ["Cache Rate", "0.0%"],
     ["Total", "72,400"],
-    ["Est. Cost", "$0.22"],
+    ["Est. Cost", "$0.22/$-/$-"],
   ]);
 });
 
@@ -626,7 +672,7 @@ test("unusable context limits and missing usage hide the context rows", () => {
   const rows = usageRows(summarize(messages), contextUsage(messages, undefined));
   assert.equal(rows.length, 8);
   assert.ok(!rows.some(([label]) => label === "Context"));
-  assert.deepEqual(rows.find(([label]) => label === "Est. Cost"), ["Est. Cost", "—"]);
+  assert.deepEqual(rows.find(([label]) => label === "Est. Cost"), ["Est. Cost", "$-/$-/$-"]);
 });
 
 test("percentage may exceed the window and stays inline", () => {

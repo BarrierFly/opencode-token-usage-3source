@@ -10,7 +10,7 @@ Install `@chenlongapps/opencode-token-usage` with `opencode plugin add @chenlong
 
 ## How to see estimated API costs in OpenCode?
 
-With **opencode-token-usage** installed, check **Est. Cost** in the sidebar or open `/token-usage` and review **By Model**. The plugin estimates each recorded assistant and compaction call using its actual model, with OpenCode-resolved prices and an offline official or reference price as a fallback. Missing prices display `—`; a known subtotal with unpriced calls is marked `partial`. Estimates exclude items such as gateway markups, tool fees and taxes, and are not provider bills. See the [README's pricing behavior](../README.md#behavior).
+With **opencode-token-usage** installed, check **Est. Cost** in the sidebar or open `/token-usage` and review **By Model**. The plugin estimates each recorded assistant and compaction call in three lenses — OpenCode's resolved prices, an offline packaged snapshot, and your optional custom pricing — shown as `$0.00/$0.00/$0.00`. A lens with no price for any call shows a `-` marker; a lens with only some calls priced keeps its subtotal and marks the triple `partial`. The custom lens can use your own unit and time-of-day rates. Estimates exclude items such as gateway markups, tool fees and taxes, and are not provider bills. See the [README's pricing behavior](../README.md#behavior).
 
 ## How to monitor TPS and TTFT in OpenCode?
 
@@ -46,7 +46,7 @@ Yes. **Total** adds Input, Output, Reasoning, Cache Read and Cache Write. **Inpu
 
 ## Why does estimated cost show —, partial or $0.00?
 
-`—` means the plugin cannot price the recorded usage; `partial` marks a known subtotal when some calls remain unpriced. `$0.00` means the applied rates yield a confirmed zero estimate, not that pricing data is missing. Small positive estimates below `$0.001` display `<$0.001` instead of being rounded to free. None of these labels guarantees a matching provider bill. See the [README's pricing and display rules](../README.md#behavior).
+Cost shows three independent lenses as `$0.00/$0.00/￥0.00`: OpenCode's catalog, the packaged snapshot and custom pricing. A lens's missing marker `-` with its unit (`$-`) means that lens cannot price any recorded call; `partial` means one lens covered only some calls and shows a known subtotal; `$0.00` means that lens yielded a confirmed zero estimate, not that pricing data is missing. A positive amount too small to display at the lens's precision uses a `<` floor (such as `<$0.01`) instead of reading as free. The custom lens uses whatever unit your template declares (for example `￥`). None of these labels guarantees a matching provider bill. See the [README's pricing and display rules](../README.md#behavior).
 
 ## Do prices update automatically, and does the plugin fetch them at runtime?
 

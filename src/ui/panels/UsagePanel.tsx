@@ -3,6 +3,7 @@ import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { PerformanceMonitor } from "../../services/performance-monitor.js";
 import { UsageController } from "../../services/controller.js";
 import type { UsageState } from "../../services/controller.js";
+import type { CustomPricing } from "../../core/pricing/custom.js";
 import { createSource } from "../../services/source.js";
 import type { RuntimeMonitor } from "../../services/runtime-monitor.js";
 import { UsageView } from "../components/UsageView.js";
@@ -14,6 +15,7 @@ export function UsagePanel(props: {
   runtime: RuntimeMonitor;
   register: (controller: UsageController) => () => void;
   open: (sessionID: string) => void;
+  customPricing?: () => CustomPricing | undefined;
 }) {
   const [state, setState] = createSignal<UsageState>({ status: "loading" });
   const controller = new UsageController(
@@ -26,6 +28,7 @@ export function UsagePanel(props: {
     props.performance,
     false,
     props.runtime,
+    props.customPricing,
   );
   const unregister = props.register(controller);
   createEffect(() => {

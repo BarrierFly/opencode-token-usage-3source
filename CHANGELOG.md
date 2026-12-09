@@ -6,10 +6,12 @@ Major features, behavior changes, and fixes are listed in reverse version order.
 
 Price entries reflect the built-in snapshot for that version and do not represent current rates or provider bills. See [README.md](README.md) for current usage and statistics conventions, and the [verification record](docs/verification.md) for historical checks and validation boundaries.
 
-## [Unreleased]
+## [0.5.34] - 2026-12-09
 
 ### Added
 
+- Cost now displays three independent lenses side by side as `$0.00/$0.00/$0.00`: OpenCode's resolved catalog, the packaged snapshot and user-configured custom rates. Each lens prices every assistant/compaction call on its own with no cross-lens fallback; a lens with no price for any call shows its missing marker `-` with its unit (`$-`, or the custom unit), and a lens with only some calls priced keeps its subtotal and marks the whole triple `partial` once. The sidebar `Est. Cost`, the dialog's Session and By Model rows and the subagent summary share this format, and By Model's detailed mode lists rate groups and unpriced counts per lens. Code lives in `src/core/pricing/custom.ts`, `src/services/pricing-config.ts` and `src/core/usage.ts`.
+- Custom pricing supports per-model, time-of-day schedules (`HH:MM` bounds, ISO weekdays, IANA timezone) with input, output, cache read and cache write rates, matched against each message's creation time. The unit comes from a template (`$0.00`, `￥0.00`, `0.00 credits`, a bare number, or an explicit `{amount}` placeholder) with no currency conversion. Configure it in `~/.config/opencode/opencode-token-usage.json` (JSONC, hot-reloaded on content change) or in the plugin entry's `options.customPricing`; options override the file per model.
 - Sidebar cumulative numbers now roll from the value already on screen to the new value. The first complete snapshot, newly appearing rows and session switches are shown directly. This is display-only: statistics, pricing, controller behavior and history reads are unchanged. TPS, TTFT and Run Time are not tweened because their frequent refresh would keep a long animation permanently behind.
 
 ### Fixed

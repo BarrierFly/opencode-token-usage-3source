@@ -35,7 +35,7 @@ Use it to see how many tokens a session and its subagents consume, how full the 
 
 - **Session-tree totals:** Track input, output, reasoning and cache tokens across the session tree, including unopened subagents, without double-counting inherited fork history.
 - **Context visibility:** See the viewed session's context usage, latest reported request and estimated prompt composition.
-- **Estimated cost by model:** Price recorded calls using their actual models, with one built-in official or reference price per model/SKU as a fallback. Estimates are not provider bills.
+- **Estimated cost in three lenses:** Price every recorded call three ways — OpenCode's resolved catalog, the packaged snapshot, and your own custom rates — and show them as `$0.00/$0.00/$0.00`. Estimates are not provider bills.
 - **Performance at a glance:** Monitor tokens per second (TPS), time to first token (TTFT) and the viewed session's own elapsed response time. TPS and elapsed-time estimates are marked with `~`.
 - **Native terminal UI:** Keep a sidebar panel in the main session and a single-line summary in subagent views; open details only when needed.
 - **On-demand details:** Use `/token-usage` for compact or detailed statistics, including per-model usage and rates, without sending a prompt to the model.
@@ -95,7 +95,7 @@ The dialog is split into five sections with separate statistics:
 
 One line under the title names the session and its active model, and the body never repeats the model name. Compact mode uses `K`/`M` abbreviations (`812`, `139.4K`, `3.70M`), hides empty rows and merges the two tool families in Context Breakdown into a single `Tools` row. Detailed mode shows exact numbers, empty rows, and the `System Tools` / `MCP Tools` split. The sidebar keeps exact numbers and its own layout.
 
-Costs follow the sidebar's pricing and `partial`/unavailable/free conventions. In detailed mode, By Model shows the applied Input, Output, Reasoning, Cache Read and Cache Write rates in USD per million text tokens. Each rate group names its source (OpenCode or the built-in snapshot), incoming-token tier and call count; a model can have multiple groups. `Incoming` means Input + Cache Read + Cache Write. Missing rates show `—`, confirmed free rates show `$0.00`, and unpriced calls are counted separately. These are the current rates used to estimate recorded calls, not historical provider bills.
+Costs use three independent lenses, joined by `/` in the order **OpenCode catalog / built-in snapshot / custom**: `$0.00/$0.00/$0.00`. Each lens prices every recorded call on its own, so one call can be priced by OpenCode while the others cannot. A lens that cannot price any call shows its missing marker `-` with its unit (`$-`; a custom unit such as `￥-`); a lens that priced some calls but not others keeps its known subtotal and appends `partial` once to the whole triple. In detailed mode, By Model lists every applied rate group per lens, then counts unpriced calls for each lens. Custom amounts use the configured unit template (`$0.00`, `￥0.00`, `0.00 credits`, a bare number, or `{amount}` as an explicit placeholder). These are current estimates over recorded calls, not historical provider bills.
 
 **Context Window** requires reported usage and a valid active-model context limit. **Last Request** shows the selected assistant call's reported tokens even when that limit is unknown or source estimates are unavailable. Its timestamp comes from that same message: stream end, completion, then creation time, using the first valid value and hiding the timestamp if none is available. Request selection follows the viewed session's revert cutoff and most recent completed compaction boundary.
 
@@ -112,7 +112,7 @@ Costs follow the sidebar's pricing and `partial`/unavailable/free conventions. I
 | `Total` | Sum of all five token categories |
 | `Context` | Latest context usage after the most recent completed compaction in the viewed session; not aggregated across the subtree |
 | `Steps` | Assistant message count across the session tree, including subagents; follows OpenCode's own stats definition, so compaction and user messages are not steps |
-| `Est. Cost` | Estimated cost across the tree, pricing each assistant and compaction call with its actual model |
+| `Est. Cost` | Estimated cost across the tree as `OpenCode/built-in/custom`, pricing each assistant and compaction call with its actual model |
 | `Run Time` | The viewed session's cumulative native per-turn response duration; while running, includes a display-only estimate of the current turn's elapsed time marked with `~`; never adds child-session durations |
 | `TPS` | Tree-wide throughput from reported `Output + Reasoning` and OpenCode timing. While streaming, a valid estimate from delivered text, full reasoning traces and tool input (UTF-8 bytes / 4) takes precedence; provider-declared reasoning summaries are excluded. `~` marks only the live streaming estimate; completed historical TPS is a final value. TPS is hidden when unavailable |
 | `TTFT` | Average time to first token across measurable assistant steps in the tree, preferring OpenCode's native first-token timestamp |
@@ -129,9 +129,9 @@ Costs follow the sidebar's pricing and `partial`/unavailable/free conventions. I
 - `Run Time` / `Time` shows the duration and its estimate/freshness markers, without running-status text or animation. An idle parent's time never advances just because a child is active. Closing or switching views cleans up their estimates, and the shared elapsed-time ticker stops when no view needs it. Unavailable/stale timing keeps its own marker.
 - A confirmed zero `Run Time` / `Time` is hidden in the sidebar, subagent summary/dialog and both `/token-usage` modes, without leaving an empty row or field. A nonzero live estimate makes the first turn visible even before any response has completed. Nonzero millisecond durations, unavailable values and stale timing remain visible.
 - Runtime follows retained history: agent/model switches and compaction preserve past turns; fork copies never contribute to the fork's own time. A staged revert does not remove turns, but a committed revert deleting messages also removes their durations. Deleted historical timing cannot be reconstructed.
-- `Est. Cost` prices each message with its recorded model. Complete non-zero OpenCode prices take precedence. A verified Free SKU contributes the estimate at its paid counterpart's rate when that rate covers the call; By Model labels this `Free usage reference`, not a charge. Otherwise keep valid zero rates (except reviewed billing exceptions). Fallbacks replace the whole schedule without mixing rates or filling in missing categories.
+- `Est. Cost` prices each message with its recorded model in three independent lenses. The OpenCode lens uses the host's resolved catalog; the built-in lens uses the packaged snapshot (including a verified Free-SKU reference at its paid counterpart's rate, labelled `Free usage reference`); the custom lens uses your configured rates. A lens never mixes schedules or fills in a missing category, so an incomplete schedule leaves that call unpriced for that lens only. Available rates are priced in USD per million text tokens, except the custom lens, whose amounts use its own unit template.
 - The offline snapshot is generated from [models.dev](https://models.dev/catalog.json) using verified LAB/model identities. It keeps one schedule per model or billing SKU: official non-zero prices first, then OpenRouter, Vercel AI Gateway, Amazon Bedrock and LLM Gateway in order, then the lowest other non-zero base Input + Output rate, and finally explicit zero prices. Reviewed overrides replace entire schedules. Free references are exact SKU links to existing rates, not duplicated quotes or guesses based on a suffix. No prices are downloaded or compared across providers at runtime.
-- Confirmed free usage displays `$0.00`; positive estimates below `$0.001` display `<$0.001`, estimates through and including `$0.01` use three decimal places, and larger estimates use two. Unavailable prices display `—`; known subtotals with unpriced messages are marked `partial`. The snapshot excludes gateway markups, regional premiums, unlisted discounts, non-text billing, tool fees, and taxes, so Est. Cost is not a provider bill. See [price sources and limitations](docs/pricing.md).
+- Confirmed free usage displays `$0.00`; positive estimates below `$0.001` display `<$0.001`, estimates through and including `$0.01` use three decimal places, and larger estimates use two. A lens with no price for any call shows `-` with its unit (`$-`), and a lens with some unpriced calls keeps its subtotal and marks the triple `partial` once. The custom lens formats with its own template and decimal places (for example `￥0.00`, `0.00 credits`, or a bare number). The OpenCode and built-in lenses exclude gateway markups, regional premiums, unlisted discounts, non-text billing, tool fees, and taxes, so Est. Cost is not a provider bill. See [price sources and limitations](docs/pricing.md).
 - Live `TPS` merges deliveries within 100 ms and samples each response independently. The fast path keeps the 2s window, requires at least 80 UTF-8 bytes over the response and at least three batches spanning 500 ms in the window, and smooths by elapsed time. The first batch counts toward readiness but only sets the baseline; its bytes do not enter the speed calculation. OpenCode's provider-native metadata separates a full reasoning trace from an encrypted/redacted chain or provider thought summary; summary bytes never enter the response total, baseline, sampling window or smoothing. They still supply TTFT and activity, matching the previous TTFT behavior.
 - When the fast estimate is unavailable, the sparse fallback averages a contiguous span of up to 30s. It needs at least 12 UTF-8 bytes in that span (including the baseline) and at least three batches spanning 3s. The two most recent batch intervals must be at least 500 ms and within a factor of three of each other. A single batch of at least 80 bytes that contributes more than 75% of the measured bytes becomes a new baseline instead of producing a spike. Fast output takes priority again as soon as it qualifies, without inheriting the slow average.
 - A fast estimate expires after 2s of silence. Sparse estimates expire after three times the lower median of up to five recent qualifying intervals, bounded to 6–30s. A shared in-memory timeout uses a local monotonic clock for expiry and never reads history. Short fast expiry does not discard sparse candidates; expired slow samples and tool or retry boundaries require a fresh baseline without resetting response-wide byte counts or ending the step. Without a valid estimate the display uses historical TPS or hides it if unavailable. Positive estimates below `0.1` display as `~<0.1 tok/s`.
@@ -141,6 +141,44 @@ Costs follow the sidebar's pricing and `partial`/unavailable/free conventions. I
 - `TTFT` prefers native `time.firstToken − time.created` in history and `session.step.first-token` during streaming. A buffered delta cannot overwrite native timing. Older hosts fall back to the first nonempty text/reasoning/tool-input delta, or historical reasoning/tool creation times when measurable; text-only history without a native first-token timestamp has no recoverable TTFT. Native timing survives reopening and live-observation expiry. Retries reusing a message ID replace the previous attempt's sample. TTFT remains the average across measurable steps in the whole tree, whereas OpenCode's footer uses the first measurable step in the current turn, so multi-step/subagent values need not match.
 - Sidebar cumulative numbers (`Steps`, `Input`, `Output`, `Reasoning`, `Cache Read`, `Cache Write`, `Total`, `Context` used/limit/percent and `Est. Cost`) roll from the value already on screen to the new value. The first complete snapshot, newly appearing rows and session switches display directly; the final frame is exactly the reported value. This is display-only and changes no statistics, pricing, controller behavior or history reads. `TPS`, `TTFT` and `Run Time` are not tweened because they refresh every few hundred milliseconds and a 180 ms chase would lag continuously. Hosts whose OpenTUI has no frame-tick binding (OpenCode 2.0.x) show every value directly; only the roll is skipped.
 - Initial read failures display `Unavailable`. Later failures retain the last complete snapshot, display `Not updated`, and retry automatically.
+
+### Custom pricing
+
+The third lens (custom) is yours to configure. Use it for models the built-in snapshot cannot cover, or to book calls at your own actual settlement rate. Each model may define several **schedules**; each schedule carries input, output, cache read and cache write rates, any of which may be omitted (an omitted category is unpriced, never filled with zero). The unit is whatever the template renders; the plugin performs no currency conversion.
+
+The config file lives at `~/.config/opencode/opencode-token-usage.json` (honoring `XDG_CONFIG_HOME`) and accepts comments and trailing commas:
+
+```jsonc
+{
+  "timezone": "Asia/Shanghai",
+  "template": "$0.00",
+  "models": {
+    "deepseek/deepseek-v4-flash": {
+      "template": "￥0.00",
+      "schedules": [
+        {
+          // Weekday peak; days are ISO weekdays (1=Monday … 7=Sunday), omitted = every day
+          "windows": [{ "start": "09:00", "end": "12:00", "days": [1, 2, 3, 4, 5] }],
+          "prices": { "input": 9, "output": 27, "cacheRead": 0.3, "cacheWrite": 0 }
+        },
+        // A schedule without windows is the catch-all, matched per message creation time
+        { "prices": { "input": 4.5, "output": 13.5, "cacheRead": 0.15, "cacheWrite": 0 }, "template": "￥0.00" }
+      ]
+    },
+    "my-gateway/my-model": {
+      "prices": { "input": 1, "output": 2, "cacheRead": 0.1 },
+      "template": "0.00 credits"
+    },
+    "*": { "prices": { "input": 1 }, "template": "{amount}" }
+  }
+}
+```
+
+- Lookup order is `provider/model#variant`, `provider/model`, the bare model ID, then `*`. Keys are case-insensitive.
+- Schedules use each message's **creation time** in `timezone`: within a day `start <= t < end`, and `start > end` crosses midnight. A missing or invalid timezone falls back to system local time instead of hiding configured prices.
+- The template places the number where its sample number appears: `$0.00`, `￥0.00`, `0.00 credits`, a bare `0`, or an explicit `{amount}` placeholder. Decimal places come from the sample number (up to 6).
+- You can also set `options.customPricing` on the plugin entry in `opencode.json`; its model rules override the file per model, and both sources merge.
+- The file is re-read only after its content changes, so no restart is needed. Amounts recompute over recorded calls rather than reconstructing historical bills, and an incomplete category is never treated as zero.
 
 ### Development
 

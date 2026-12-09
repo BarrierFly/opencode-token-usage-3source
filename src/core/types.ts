@@ -51,9 +51,18 @@ export type UsageContent =
 
 export type CostStatus = "empty" | "complete" | "partial" | "unavailable";
 
-export type PriceSource = "OpenCode" | "Built-in snapshot" | "Free usage reference";
+/**
+ * The three independent price lenses shown as `$0.00/$0.00/$0.00`:
+ * OpenCode's resolved catalog, the plugin's packaged snapshot, and the
+ * user-configured custom rates.
+ */
+export const priceLenses = ["opencode", "builtin", "custom"] as const;
+export type PriceLens = (typeof priceLenses)[number];
+
+export type PriceSource = "OpenCode" | "Built-in snapshot" | "Free usage reference" | "Custom";
 
 export interface AppliedRates {
+  lens: PriceLens;
   source: PriceSource;
   lowerExclusive: number | undefined;
   upperInclusive: number | undefined;
@@ -67,24 +76,36 @@ export interface AppliedRates {
   };
 }
 
+/** One lens's estimated total. `empty` means no billable call was considered. */
+export interface CostLens {
+  cost: number;
+  status: CostStatus;
+}
+
+export interface Costs {
+  opencode: CostLens;
+  builtin: CostLens;
+  custom: CostLens;
+  /** Custom-lens template; `{amount}` is replaced by the formatted number. */
+  template: string;
+}
+
 export interface Summary {
   tokens: Tokens;
   total: number;
   cacheRate: number;
   steps: number;
   calls: number;
-  cost: number;
-  costStatus: CostStatus;
+  costs: Costs;
 }
 
 export interface ModelCost {
   model: string;
   calls: number;
   tokens: number;
-  cost: number;
-  costStatus: CostStatus;
+  costs: Costs;
   appliedRates: readonly AppliedRates[];
-  unpricedCalls: number;
+  unpriced: Readonly<Record<PriceLens, number>>;
 }
 
 export interface ContextUsage {

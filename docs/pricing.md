@@ -1,6 +1,12 @@
 # 内置官方价与参考价
 
-插件优先使用 OpenCode 当前解析的费率。需要回退时，离线快照 [`src/core/pricing/prices.generated.ts`](../src/core/pricing/prices.generated.ts) 对每个标准模型或独立计费 SKU **只保存一个来源**；该来源可以包含多个上下文档位。报价候选只存在于生成脚本内存中。快照中的 `lab` / `id` 是模型身份，`sourceProvider` 是报价方（与 `lab` 同名时省略），`reference: true` 表示参考价。`bindings` 和 `freeReferences` 只存精确 SKU 映射，不存报价。金额均为美元 / 100 万 token。
+插件按三条互相独立的口径估算费用，并排显示为 `$0.00/$0.00/$0.00`：
+
+1. **OpenCode**：宿主当前解析的模型费率（仅完整费率参与该口径）。
+2. **内置快照**：随包价格表；需要回退时使用离线快照 [`src/core/pricing/prices.generated.ts`](../src/core/pricing/prices.generated.ts)。它对每个标准模型或独立计费 SKU **只保存一个来源**，该来源可以包含多个上下文档位。
+3. **自定义价格**：用户配置的逐模型、分时段费率，见下文。
+
+三个口径各自为每条 assistant／compaction 消息计价，互不回退、不混用费率；某个口径缺少实际用到的费率时，只把该条消息计为该口径的缺失调用，不影响其他口径。报价候选只存在于生成脚本内存中。快照中的 `lab` / `id` 是模型身份，`sourceProvider` 是报价方（与 `lab` 同名时省略），`reference: true` 表示参考价。`bindings` 和 `freeReferences` 只存精确 SKU 映射，不存报价。金额均为美元 / 100 万 token。
 
 ## 模型身份与选价
 
@@ -16,11 +22,21 @@ Provider ID 与 LAB 相同即视为该 LAB 的原厂 API；名称不同的可核
 ## 估算规则与边界
 
 - Input / Output 必须同时为有限非负数字；缓存费率允许缺失，但不补零。上游单列 Reasoning 费率时采用该值，否则沿用 Output。存在正数费率的有效档位表不是零价表。上下文按该条消息的 `input + cache read + cache write` 计入档位，阈值为**严格大于**；不从旧 `context_over_200k` 字段或不完整的模式价格猜测档位。
-- 每条 assistant / compaction 消息按记录的模型和实际用到的 token 类别估算。OpenCode 的完整非零价格优先。SDK 只按模型 ID 返回费率；若消息用 `variant` 指定已知独立计费模式，不把标准 SKU 的费率当成模式价。OpenCode 费率缺失或不完整时整条回退。内置价格也缺少实际用到的费率则不能计价，不改选其他 Provider、不混用费率。
-- 若上游明确关联了 Free SKU 和付费型号，且参考价能完整覆盖该调用，则把参考费用计入 `Est. Cost`，例如 `opencode/hy4-flash-free` 对应 `tencent/hy4-flash`。独立计费的 Contributor、Fast 等需找到同模式的付费身份。无法匹配或参考费率不完整时保留有效零价；没有有效零价才显示不可计价。普通 SKU 的完整零价不会仅因参考价存在而被替换，除非有已核实的端点计费例外。
+- 每条 assistant / compaction 消息按记录的模型和实际用到的 token 类别估算，三个口径分别独立计价。OpenCode 口径只使用宿主当前目录（SDK 只按模型 ID 返回费率；若消息用 `variant` 指定已知独立计费模式，不把标准 SKU 的费率当成模式价）；内置口径只使用随包快照。某口径费率缺失或不完整时，该条消息只在该口径计为缺失，不跨口径回退、不改选其他 Provider、不混用费率。
+- 若上游明确关联了 Free SKU 和付费型号，且参考价能完整覆盖该调用，则把参考费用计入**内置口径**，例如 `opencode/hy4-flash-free` 对应 `tencent/hy4-flash`。独立计费的 Contributor、Fast 等需找到同模式的付费身份。无法匹配或参考费率不完整时保留有效零价；没有有效零价才在该口径显示缺失。普通 SKU 的完整零价不会仅因参考价存在而被替换，除非有已核实的端点计费例外。
 - 精确的 Provider / SKU 映射优先于精确限定 ID、明确别名和已知包装格式；只在无歧义时兼容完整裸 ID。不会去掉 `-free` / `:free` 后用裸 ID 猜测对应的付费型号。
-- `/token-usage` 的 By Model 标注 `Free usage reference`；详细模式按实际采用的来源和上下文档位列出五类费率及调用数。无法计价显示 `—`，仅部分调用可计价标注 `partial`，确认零价且未应用参考价时显示 `$0.00`。运行时使用当前模型目录和随包价格；不重现历史账单。
+- `/token-usage` 的 By Model 标注 `Free usage reference`；详细模式按口径、实际采用的来源和上下文档位列出五类费率及调用数。某口径对所有调用都无法计价时显示带单位的 `-`（美元为 `$-`，自定义沿用其单位），只对部分调用可计价时保留小计并在三元组后标注一次 `partial`，确认零价时显示 `$0.00`。运行时使用当前模型目录、随包价格和自定义配置；不重现历史账单。
 - 只导入可用五类 token 估算的文本费率；独立音频费率、非文本输出、特殊计费或已知订阅／额度报价不能充当标准 token 价。上游 v1 报价也不一定能表达区域、分时、缓存 TTL 等条件。参考价不含其他渠道的加价、折扣、工具费、税费或非文本计费。
+
+## 自定义价格
+
+自定义口径完全由用户控制，用于内置快照未覆盖或需按实际结算价记账的模型。实现位于 [`src/core/pricing/custom.ts`](../src/core/pricing/custom.ts) 与 [`src/services/pricing-config.ts`](../src/services/pricing-config.ts)。
+
+- 每个模型可配置多个 `schedules`，每个 schedule 包含可选的 `windows`（`start`/`end` 为 `HH:MM`，`days` 为 ISO 星期 1–7）和 `prices`（`input`、`output`、`cacheRead`、`cacheWrite`，均为每百万 token 的数值）。没有 `windows` 的 schedule 是兜底时段。
+- 匹配按**每条消息的创建时间**和 `timezone` 进行；跨午夜窗口由开放日归属。时区缺失或无效时回退系统本地时间，不隐藏已配置金额。
+- 查找顺序为 `provider/model#variant`、`provider/model`、裸模型 ID、`*`。模板把数字放在示例数字位置（`$0.00`、`￥0.00`、`0.00 credits`、仅数字），或使用显式占位符 `{amount}`。金额单位不做汇率换算。
+- 配置文件为 `~/.config/opencode/opencode-token-usage.json`（遵循 `XDG_CONFIG_HOME`，支持 JSONC），也可在插件条目的 `options.customPricing` 中配置；两者按模型合并，options 覆盖文件。文件内容变化后重新读取，不需要重启。
+- 缺失的分类不补零：该条调用在自定义口径下计为缺失。金额随当前配置重算已记录调用，不还原历史账单。
 
 ## 例外与更新
 

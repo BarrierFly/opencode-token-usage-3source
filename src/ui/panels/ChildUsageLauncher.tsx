@@ -2,11 +2,12 @@ import type { Plugin } from "@opencode/plugin/tui";
 import { useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { PerformanceMonitor } from "../../services/performance-monitor.js";
-import { fitUsageSummary, formatEstimatedCost, formatRunTime, formatTokens, formatTps } from "../presentation.js";
+import { fitUsageSummary, formatCosts, formatRunTime, formatTokens, formatTps } from "../presentation.js";
 import { createHover } from "../components/click.js";
 import { UsageController } from "../../services/controller.js";
 import type { UsageState } from "../../services/controller.js";
 import { createSource } from "../../services/source.js";
+import type { CustomPricing } from "../../core/pricing/custom.js";
 import type { RuntimeMonitor } from "../../services/runtime-monitor.js";
 
 export function ChildUsageLauncher(props: {
@@ -16,6 +17,7 @@ export function ChildUsageLauncher(props: {
   runtime: RuntimeMonitor;
   register: (controller: UsageController) => () => void;
   open: (state: () => UsageState) => void;
+  customPricing?: () => CustomPricing | undefined;
 }) {
   const [state, setState] = createSignal<UsageState>({ status: "loading" });
   const controller = new UsageController(
@@ -28,6 +30,7 @@ export function ChildUsageLauncher(props: {
     props.performance,
     false,
     props.runtime,
+    props.customPricing,
   );
   const unregister = props.register(controller);
   createEffect(() => {
@@ -44,7 +47,7 @@ export function ChildUsageLauncher(props: {
     const context = current.context
       ? `${formatTokens(current.context.used)} / ${formatTokens(current.context.limit)} (${current.context.percent.toFixed(1)}%)`
       : "—";
-    const cost = formatEstimatedCost(current.summary.cost, current.summary.costStatus) ?? "—";
+    const cost = formatCosts(current.summary.costs);
     return fitUsageSummary([
       ["Context", context], ["Total", formatTokens(current.summary.total)], ["Cost", cost],
       ["Time", runtime()], ["TPS", formatTps(current.performance)],

@@ -8,6 +8,7 @@ import { createHover } from "../components/click.js";
 import { UsageController } from "../../services/controller.js";
 import type { UsageState } from "../../services/controller.js";
 import { createSource } from "../../services/source.js";
+import type { CustomPricing } from "../../core/pricing/custom.js";
 import type { RuntimeMonitor } from "../../services/runtime-monitor.js";
 import { ByModelSection, ContextBreakdownSection, ContextWindowSection, LastRequestSection, SessionSection } from "./sections.js";
 
@@ -17,6 +18,7 @@ export function UsageDialog(props: {
   performance: PerformanceMonitor;
   runtime: RuntimeMonitor;
   register: (controller: UsageController) => () => void;
+  customPricing?: () => CustomPricing | undefined;
 }) {
   const [state, setState] = createSignal<UsageState>({ status: "loading" });
   const [detailed, setDetailed] = createSignal(false);
@@ -24,7 +26,7 @@ export function UsageDialog(props: {
   const controller = new UsageController(
     createSource(props.context.client),
     listener => props.context.data.listen(({ details }) => listener(details)),
-    setState, 80, 3_000, 100, props.performance, true, props.runtime,
+    setState, 80, 3_000, 100, props.performance, true, props.runtime, props.customPricing,
   );
   const unregister = props.register(controller);
   controller.select(props.sessionID);

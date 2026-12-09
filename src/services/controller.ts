@@ -9,6 +9,7 @@ import { RuntimeMonitor } from "./runtime-monitor.js";
 import type { ContextSources } from "./context/context-sources.js";
 import { contextUsage, requestDetails, summarize, summarizeModels } from "../core/usage.js";
 import type { ContextUsage, ModelCost, RequestDetails, Summary } from "../core/types.js";
+import type { CustomPricing } from "../core/pricing/custom.js";
 
 export interface UsageState {
   status: "loading" | "ready" | "stale" | "unavailable";
@@ -75,6 +76,8 @@ export class UsageController {
     performance?: PerformanceMonitor,
     private readonly detailed = false,
     runtime?: RuntimeMonitor,
+    /** Resolved per refresh so edits to the custom pricing file apply without a restart. */
+    private readonly customPricing?: (() => CustomPricing | undefined) | undefined,
   ) {
     this.ownsPerformance = performance === undefined;
     this.performance = performance ?? new PerformanceMonitor(subscribe, { active: source.active });
@@ -252,9 +255,9 @@ export class UsageController {
       }
       this.update({
         status: "ready",
-        summary: summarize(messages, snapshot.model.catalog),
+        summary: summarize(messages, snapshot.model.catalog, this.customPricing?.()),
         context: contextUsage(history, snapshot.model.context, revertMessageID),
-        ...(this.detailed ? { details: { request: requestDetails(history, revertMessageID), models: summarizeModels(messages, snapshot.model.catalog), sessionTitle: session.title } } : {}),
+        ...(this.detailed ? { details: { request: requestDetails(history, revertMessageID), models: summarizeModels(messages, snapshot.model.catalog, this.customPricing?.()), sessionTitle: session.title } } : {}),
         performance: this.performance.summaryPrepared(this.prepared, this.sessions),
         runtime,
         model: snapshot.model.label,

@@ -6,6 +6,7 @@ import { ContextSourceRpc } from "./services/context/context-rpc.js";
 import { PerformanceMonitor } from "./services/performance-monitor.js";
 import { RuntimeMonitor } from "./services/runtime-monitor.js";
 import { createSource } from "./services/source.js";
+import { loadCustomPricing } from "./services/pricing-config.js";
 import { ChildUsageDialog } from "./ui/dialogs/ChildUsageDialog.js";
 import { UsageDialog } from "./ui/dialogs/UsageDialog.js";
 import { ChildUsageLauncher } from "./ui/panels/ChildUsageLauncher.js";
@@ -24,18 +25,19 @@ export default Plugin.define({
     }));
     synchronizeRuntime();
     const stopClockSync = context.data.on("server.connected", synchronizeRuntime);
+    const customPricing = () => loadCustomPricing(context.options);
     const controllers = new Set<UsageController>();
     const register = (controller: UsageController) => {
       controllers.add(controller);
       return () => { controllers.delete(controller); };
     };
     const openUsage = (sessionID: string) => {
-      context.ui.dialog.show(() => <UsageDialog context={context} sessionID={sessionID} performance={performance} runtime={runtime} register={register} />);
+      context.ui.dialog.show(() => <UsageDialog context={context} sessionID={sessionID} performance={performance} runtime={runtime} register={register} customPricing={customPricing} />);
       context.ui.dialog.set({ size: "large", centered: true });
     };
     const remove = context.ui.slot({
       append: "sidebar.content",
-      render: props => <UsagePanel context={context} sessionID={props.sessionID} performance={performance} runtime={runtime} register={register} open={openUsage} />,
+      render: props => <UsagePanel context={context} sessionID={props.sessionID} performance={performance} runtime={runtime} register={register} open={openUsage} customPricing={customPricing} />,
     });
     const openChildUsage = (state: () => UsageState) => {
       context.ui.dialog.show(() => <ChildUsageDialog context={context} state={state} />);
@@ -53,6 +55,7 @@ export default Plugin.define({
             runtime={runtime}
             register={register}
             open={openChildUsage}
+            customPricing={customPricing}
           />
         </Show>
       ),

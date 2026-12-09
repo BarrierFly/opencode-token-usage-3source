@@ -18,7 +18,7 @@ const PERCENT_SCALE = 10;
 type Field =
   | "steps" | "calls"
   | "input" | "output" | "reasoning" | "cacheRead" | "cacheWrite" | "total"
-  | "cacheRateMilli" | "costMicros"
+  | "cacheRateMilli" | "costOpenMicros" | "costBuiltinMicros" | "costCustomMicros"
   | "contextUsed" | "contextLimit" | "contextPercentTenths";
 
 function UsageRow(props: {
@@ -78,7 +78,9 @@ export function UsageView(props: {
       cacheWrite: summary.tokens.cache.write,
       total: summary.total,
       cacheRateMilli: Math.round(summary.cacheRate * RATE_SCALE),
-      costMicros: Math.round(summary.cost * COST_SCALE),
+      costOpenMicros: Math.round(summary.costs.opencode.cost * COST_SCALE),
+      costBuiltinMicros: Math.round(summary.costs.builtin.cost * COST_SCALE),
+      costCustomMicros: Math.round(summary.costs.custom.cost * COST_SCALE),
       ...(context ? {
         contextUsed: context.used,
         contextLimit: context.limit,
@@ -104,6 +106,8 @@ export function UsageView(props: {
     if (!summary) return undefined;
     const values = rolled();
     const context = current.context;
+    const micros = (key: Field, lens: "opencode" | "builtin" | "custom") =>
+      (values[key] ?? Math.round(summary.costs[lens].cost * COST_SCALE)) / COST_SCALE;
     return {
       summary: {
         tokens: {
@@ -119,8 +123,12 @@ export function UsageView(props: {
         cacheRate: (values.cacheRateMilli ?? Math.round(summary.cacheRate * RATE_SCALE)) / RATE_SCALE,
         steps: values.steps ?? summary.steps,
         calls: values.calls ?? summary.calls,
-        cost: (values.costMicros ?? Math.round(summary.cost * COST_SCALE)) / COST_SCALE,
-        costStatus: summary.costStatus,
+        costs: {
+          opencode: { cost: micros("costOpenMicros", "opencode"), status: summary.costs.opencode.status },
+          builtin: { cost: micros("costBuiltinMicros", "builtin"), status: summary.costs.builtin.status },
+          custom: { cost: micros("costCustomMicros", "custom"), status: summary.costs.custom.status },
+          template: summary.costs.template,
+        },
       },
       context: context ? {
         used: values.contextUsed ?? context.used,

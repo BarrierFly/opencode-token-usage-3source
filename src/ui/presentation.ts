@@ -1,7 +1,8 @@
 import type { PerformanceSummary } from "../core/performance.js";
 import type { RuntimeSummary } from "../core/runtime.js";
-import { incoming } from "../core/usage.js";
-import type { AppliedRates, ContextUsage, CostStatus, RequestDetails, Summary } from "../core/types.js";
+import { costsPartial, incoming } from "../core/usage.js";
+import { formatCustomAmount } from "../core/pricing/custom.js";
+import type { AppliedRates, ContextUsage, Costs, RequestDetails, Summary } from "../core/types.js";
 import { sourceLabels } from "../services/context/context-sources.js";
 import type { ContextSources } from "../services/context/context-sources.js";
 
@@ -57,17 +58,35 @@ export function fitUsageSummary(fields: readonly (readonly [string, string | und
   return `${visible.map(([label, value]) => `${label} ${value}`).join(" · ")}${stale ? " · stale" : ""}`.slice(0, Math.max(0, width));
 }
 
-export const formatCost = (value: number) => {
-  const amount = safe(value);
-  if (amount === 0) return "$0.00";
-  if (amount < 0.001) return "<$0.001";
-  return `$${amount.toFixed(amount > 0.01 ? 2 : 3)}`;
+/**
+ * USD lens in the canonical two-decimal form. `$-` marks a lens that cannot
+ * price any call; a positive amount below half a cent shows `<$0.01` so it is
+ * never mistaken for free.
+ */
+const formatDollarLens = (cost: number, status: Costs["opencode"]["status"]) => {
+  if (status === "unavailable") return "$-";
+  const amount = safe(cost);
+  return amount > 0 && amount < 0.005 ? "<$0.01" : `$${amount.toFixed(2)}`;
 };
 
-export function formatEstimatedCost(cost: number, status: CostStatus): string | undefined {
-  if (status === "empty") return undefined;
-  if (status === "unavailable") return "—";
-  return `${formatCost(cost)}${status === "partial" ? " · partial" : ""}`;
+/**
+ * `$0.00/$0.00/￥0.00`: OpenCode catalog / built-in snapshot / custom. A lens
+ * that cannot price any call shows the missing marker `-` with its unit
+ * (`$-`, `￥-`), while a partially priced lens keeps its known subtotal.
+ * The two USD lenses keep the plugin's precision-safe amount format; the
+ * custom lens is governed entirely by its configured template.
+ */
+export function formatLensCosts(costs: Costs): string {
+  const custom = formatCustomAmount(costs.template, costs.custom.status === "unavailable" ? undefined : costs.custom.cost);
+  return `${formatDollarLens(costs.opencode.cost, costs.opencode.status)}/${formatDollarLens(costs.builtin.cost, costs.builtin.status)}/${custom}`;
+}
+
+/** The three-lens string, or `—` when no lens had any billable call to show. */
+export function formatCosts(costs: Costs): string {
+  const lens = [costs.opencode, costs.builtin, costs.custom];
+  // An empty session (no billable call in any lens) has nothing to price.
+  if (lens.every(value => value.status === "empty")) return "—";
+  return `${formatLensCosts(costs)}${costsPartial(costs) ? " · partial" : ""}`;
 }
 
 /** Per-million rates need more precision than a rounded total cost. */
@@ -162,8 +181,8 @@ export function usageRows(summary?: Summary, context?: ContextUsage, performance
     ["Cache Rate", summary ? `${(summary.cacheRate * 100).toFixed(1)}%` : "—"],
     ["Total", number(summary?.total)],
   );
-  const cost = summary && formatEstimatedCost(summary.cost, summary.costStatus);
-  if (cost !== undefined) rows.push(["Est. Cost", cost]);
+  // Hidden only when every lens has nothing to show (an empty session).
+  if (summary && (summary.calls > 0)) rows.push(["Est. Cost", formatCosts(summary.costs)]);
   const tps = formatTps(performance);
   if (tps !== undefined) rows.push(["TPS", tps]);
   if (performance?.ttft !== undefined && Number.isFinite(performance.ttft)) {

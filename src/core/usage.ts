@@ -1,6 +1,9 @@
 import { billingMode } from "./pricing/price-identity.js";
 import { builtInPrice, freeReferencePrice } from "./pricing/pricing.js";
-import type { AppliedRates, ContextUsage, CostStatus, ModelCost, ModelRef, Price, PriceCatalog, PriceSource, RequestDetails, Summary, TokenInput, Tokens, UsageMessage } from "./types.js";
+import { customQuote, customTemplate, DEFAULT_CUSTOM_TEMPLATE } from "./pricing/custom.js";
+import type { CustomPricing } from "./pricing/custom.js";
+import { priceLenses } from "./types.js";
+import type { AppliedRates, ContextUsage, Costs, CostLens, CostStatus, ModelCost, ModelRef, Price, PriceCatalog, PriceLens, PriceSource, RequestDetails, Summary, TokenInput, Tokens, UsageMessage } from "./types.js";
 
 export const modelKey = (model: Pick<ModelRef, "providerID" | "id">) => `${model.providerID}/${model.id}`;
 
@@ -34,55 +37,89 @@ export function estimate(tokens: Tokens, prices: readonly Price[] = []) {
   };
 }
 
-interface PricedMessage {
+interface LensQuote {
   cost: number;
   source: PriceSource;
   price: Price;
   prices: readonly Price[];
 }
 
-function priceMessage(tokens: Tokens, model: ModelRef | undefined, catalog: PriceCatalog): PricedMessage | undefined {
-  if (!model) return undefined;
-  // OpenCode's model list has a single cost per ID and no variant-specific
-  // tariff. Do not mistake the base model's cost for a named serving mode.
-  let prices = (billingMode(model) ? undefined : catalog.get(modelKey(model))) ?? [];
-  let source: PriceSource = "OpenCode";
-  let value = estimate(tokens, prices);
-  // Zero on its own is not evidence of a Free SKU. Only verified Free links
-  // contribute a paid benchmark; ordinary zero rates and promotions remain zero.
-  if (value.defaultPrice || value.cost === 0) {
-    const runtime = selectedPrice(tokens, prices);
-    const hasPositiveRate = [runtime?.input, runtime?.output, runtime?.reasoning, runtime?.cache?.read, runtime?.cache?.write]
-      .some(rate => rate !== undefined && Number.isFinite(rate) && rate > 0);
-    const reference = value.defaultPrice || !hasPositiveRate ? freeReferencePrice(model)?.prices : undefined;
-    if (reference) {
-      const result = estimate(tokens, reference);
-      const price = selectedPrice(tokens, reference);
-      if (!result.defaultPrice && price) return { cost: result.cost, source: "Free usage reference", price, prices: reference };
-    }
-    const entry = builtInPrice(model);
-    const replaceZero = entry?.zeroException === modelKey(model).toLowerCase()
-      && !hasPositiveRate;
-    if (value.defaultPrice || replaceZero) {
-      const fallback = entry?.prices ?? [];
-      value = estimate(tokens, fallback);
-      prices = fallback;
-      source = "Built-in snapshot";
-    }
-  }
+/** One quote per lens is independent: a lens either prices the call or reports nothing. */
+type MessageQuotes = Readonly<Record<PriceLens, LensQuote | undefined>>;
+
+function quote(tokens: Tokens, prices: readonly Price[], source: PriceSource): LensQuote | undefined {
+  const value = estimate(tokens, prices);
   const price = selectedPrice(tokens, prices);
   return value.defaultPrice || !price ? undefined : { cost: value.cost, source, price, prices };
 }
 
+/** OpenCode's resolved catalog only. A named billing mode has no catalog tariff. */
+function opencodeQuote(tokens: Tokens, model: ModelRef, catalog: PriceCatalog): LensQuote | undefined {
+  if (billingMode(model)) return undefined;
+  const prices = catalog.get(modelKey(model));
+  return prices ? quote(tokens, prices, "OpenCode") : undefined;
+}
+
+/**
+ * The packaged snapshot's own schedule. A verified Free-SKU reference price is
+ * part of this lens, not of OpenCode's catalog, so the two columns stay honest.
+ */
+function builtinQuote(tokens: Tokens, model: ModelRef): LensQuote | undefined {
+  const entry = builtInPrice(model);
+  if (!entry) return undefined;
+  const value = estimate(tokens, entry.prices);
+  const runtime = selectedPrice(tokens, entry.prices);
+  const hasPositiveRate = [runtime?.input, runtime?.output, runtime?.reasoning, runtime?.cache?.read, runtime?.cache?.write]
+    .some(rate => rate !== undefined && Number.isFinite(rate) && rate > 0);
+  if (value.defaultPrice || !hasPositiveRate) {
+    const reference = freeReferencePrice(model)?.prices;
+    if (reference) {
+      const result = quote(tokens, reference, "Free usage reference");
+      if (result) return result;
+    }
+  }
+  return quote(tokens, entry.prices, "Built-in snapshot");
+}
+
+interface MessagePricing {
+  quotes: MessageQuotes;
+  /** Template of the actually applied custom schedule, when the call was priced. */
+  template?: string;
+}
+
+function priceMessage(
+  tokens: Tokens, model: ModelRef | undefined, catalog: PriceCatalog, custom: CustomPricing | undefined, createdAt: number | undefined,
+): MessagePricing {
+  if (!model) return { quotes: { opencode: undefined, builtin: undefined, custom: undefined } };
+  const resolved = customQuote(custom, model, createdAt);
+  return {
+    quotes: {
+      opencode: opencodeQuote(tokens, model, catalog),
+      builtin: builtinQuote(tokens, model),
+      custom: resolved ? quote(tokens, resolved.prices, "Custom") : undefined,
+    },
+    ...(resolved === undefined ? {} : { template: resolved.template }),
+  };
+}
+
+/**
+ * A single number must use one unit. When every priced call shares a template,
+ * that template renders the aggregate; otherwise the configured default does.
+ */
+function aggregateTemplate(used: ReadonlySet<string>, custom: CustomPricing | undefined): string {
+  return used.size === 1 ? [...used][0]! : custom?.template ?? DEFAULT_CUSTOM_TEMPLATE;
+}
+
 const validRate = (value: number | undefined) => value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined;
 
-function appliedRates(value: PricedMessage): AppliedRates {
+function appliedRates(lens: PriceLens, value: LensQuote): AppliedRates {
   const lowerExclusive = value.price.tier?.size;
   const next = value.prices.reduce((size, price) => {
     const threshold = price.tier?.size;
     return threshold !== undefined && threshold > (lowerExclusive ?? -Infinity) && threshold < size ? threshold : size;
   }, Infinity);
   return {
+    lens,
     source: value.source,
     lowerExclusive,
     upperInclusive: Number.isFinite(next) ? next : undefined,
@@ -97,20 +134,39 @@ function appliedRates(value: PricedMessage): AppliedRates {
   };
 }
 
-function costStatus(known: number, missing: number): CostStatus {
-  if (missing > 0) return known > 0 ? "partial" : "unavailable";
-  return known > 0 ? "complete" : "empty";
+function lensStatus(known: number, missing: number): CostStatus {
+  if (known === 0 && missing === 0) return "empty";
+  if (missing === 0) return "complete";
+  if (known === 0) return "unavailable";
+  return "partial";
 }
 
-/** Prices every call with its recorded model. An exactly linked Free SKU can
- * add a paid benchmark to the estimate; every call uses a single schedule. */
-export function summarize(messages: Iterable<UsageMessage>, catalog: PriceCatalog = new Map()): Summary {
+interface LensTally {
+  cost: number;
+  known: number;
+  missing: number;
+}
+
+const tally = (): LensTally => ({ cost: 0, known: 0, missing: 0 });
+
+function costsOf(tallies: Readonly<Record<PriceLens, LensTally>>, template: string): Costs {
+  const lens = (name: PriceLens): CostLens => ({
+    cost: tallies[name].cost,
+    status: lensStatus(tallies[name].known, tallies[name].missing),
+  });
+  return { opencode: lens("opencode"), builtin: lens("builtin"), custom: lens("custom"), template };
+}
+
+/** Any lens marked `partial` means at least one call in the tree had no complete schedule for it. */
+export const costsPartial = (costs: Costs) => priceLenses.some(name => costs[name].status === "partial");
+
+/** Prices every call with its recorded model for all three lenses. */
+export function summarize(messages: Iterable<UsageMessage>, catalog: PriceCatalog = new Map(), custom?: CustomPricing): Summary {
   const tokens = normalize();
-  let cost = 0;
   let steps = 0;
   let calls = 0;
-  let knownCosts = 0;
-  let missingCosts = 0;
+  const tallies = { opencode: tally(), builtin: tally(), custom: tally() };
+  const templates = new Set<string>();
   for (const message of messages) {
     // Matches OpenCode SessionStats: every assistant message is one step,
     // with or without reported usage; compaction and user messages are not.
@@ -125,50 +181,64 @@ export function summarize(messages: Iterable<UsageMessage>, catalog: PriceCatalo
     if (total(t) === 0) continue;
     // Same population the per-model rows price, so the dialog's call count reconciles with them.
     calls++;
-    const value = priceMessage(t, message.model, catalog);
-    if (value === undefined) missingCosts++;
-    else { cost += value.cost; knownCosts++; }
+    const { quotes, template } = priceMessage(t, message.model, catalog, custom, message.time?.created);
+    if (template !== undefined && quotes.custom !== undefined) templates.add(template);
+    for (const name of priceLenses) {
+      const value = quotes[name];
+      if (value === undefined) tallies[name].missing++;
+      else { tallies[name].cost += value.cost; tallies[name].known++; }
+    }
   }
   return {
     tokens, total: total(tokens), cacheRate: incoming(tokens) ? tokens.cache.read / incoming(tokens) : 0,
-    steps, calls, cost, costStatus: costStatus(knownCosts, missingCosts),
+    steps, calls, costs: costsOf(tallies, aggregateTemplate(templates, custom)),
   };
 }
 
 /** Groups the same per-message estimates used by the tree total; unlabelled calls stay visible. */
-export function summarizeModels(messages: Iterable<UsageMessage>, catalog: PriceCatalog = new Map()): ModelCost[] {
-  const groups = new Map<string | undefined, { calls: number; tokens: number; cost: number; known: number; missing: number; rates: Map<string, AppliedRates> }>();
+export function summarizeModels(messages: Iterable<UsageMessage>, catalog: PriceCatalog = new Map(), custom?: CustomPricing): ModelCost[] {
+  const groups = new Map<string | undefined, {
+    model: ModelRef | undefined;
+    calls: number; tokens: number; tallies: Record<PriceLens, LensTally>;
+    rates: Map<string, AppliedRates>;
+  }>();
   for (const message of messages) {
     if (message.type !== "assistant" && message.type !== "compaction") continue;
     const tokens = normalize(message.tokens);
     const count = total(tokens);
     if (count === 0) continue;
     const key = message.model && modelKey(message.model);
-    const group = groups.get(key) ?? { calls: 0, tokens: 0, cost: 0, known: 0, missing: 0, rates: new Map<string, AppliedRates>() };
+    const group = groups.get(key) ?? {
+      model: message.model, calls: 0, tokens: 0,
+      tallies: { opencode: tally(), builtin: tally(), custom: tally() }, rates: new Map<string, AppliedRates>(),
+    };
     group.calls++;
     group.tokens += count;
-    const value = priceMessage(tokens, message.model, catalog);
-    if (value === undefined) group.missing++;
-    else {
-      group.cost += value.cost;
-      group.known++;
-      const applied = appliedRates(value);
-      const rateKey = JSON.stringify([applied.source, applied.lowerExclusive, applied.upperInclusive, ...Object.values(applied.rates)]);
+    const { quotes } = priceMessage(tokens, message.model, catalog, custom, message.time?.created);
+    for (const name of priceLenses) {
+      const value = quotes[name];
+      if (value === undefined) { group.tallies[name].missing++; continue; }
+      group.tallies[name].cost += value.cost;
+      group.tallies[name].known++;
+      const applied = appliedRates(name, value);
+      const rateKey = JSON.stringify([applied.lens, applied.source, applied.lowerExclusive, applied.upperInclusive, ...Object.values(applied.rates)]);
       const existing = group.rates.get(rateKey);
       if (existing) existing.calls++;
       else group.rates.set(rateKey, applied);
     }
     groups.set(key, group);
   }
+  const totalCost = (costs: Costs) => priceLenses.reduce((sum, name) => sum + costs[name].cost, 0);
   return [...groups].map(([model, group]) => ({
     model: model ?? "Unknown model", calls: group.calls, tokens: group.tokens,
-    cost: group.cost, costStatus: costStatus(group.known, group.missing),
+    costs: costsOf(group.tallies, group.model ? customTemplate(custom, group.model) : custom?.template ?? DEFAULT_CUSTOM_TEMPLATE),
     appliedRates: [...group.rates.values()].sort((a, b) => {
+      const lens = priceLenses.indexOf(a.lens) - priceLenses.indexOf(b.lens);
       const lowerA = a.lowerExclusive ?? -Infinity, lowerB = b.lowerExclusive ?? -Infinity;
-      return lowerA === lowerB ? a.source.localeCompare(b.source) : lowerA - lowerB;
+      return lens === 0 ? (lowerA === lowerB ? a.source.localeCompare(b.source) : lowerA - lowerB) : lens;
     }),
-    unpricedCalls: group.missing,
-  })).sort((a, b) => b.cost - a.cost || a.model.localeCompare(b.model));
+    unpriced: { opencode: group.tallies.opencode.missing, builtin: group.tallies.builtin.missing, custom: group.tallies.custom.missing },
+  })).sort((a, b) => totalCost(b.costs) - totalCost(a.costs) || a.model.localeCompare(b.model));
 }
 
 const usableLimit = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value) && value > 0;

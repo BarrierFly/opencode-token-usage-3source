@@ -30,8 +30,9 @@ npm run test:smoke
 | --- | --- |
 | `src/core/usage.ts`、`src/core/types.ts` | 用量、上下文统计及共享类型 |
 | `src/core/performance.ts`、`src/core/runtime.ts` | 历史 TPS／TTFT、耗时与实时投影计算 |
-| `src/core/pricing/` | 价格快照、精确身份匹配、别名和人工例外 |
+| `src/core/pricing/` | 价格快照、精确身份匹配、别名、人工例外与自定义价格 |
 | `src/services/source.ts`、`src/services/controller.ts` | V2 API、分页去重、刷新和视图生命周期 |
+| `src/services/pricing-config.ts` | 自定义价格配置文件读取与插件 options 合并 |
 | `src/services/performance-monitor.ts`、`src/services/runtime-monitor.ts` | 实时测速、流回收、服务端时间锚点和耗时估算 |
 | `src/services/context/` | 上下文捕获、RPC 通信和来源估算 |
 | `src/ui/components/`、`src/ui/panels/`、`src/ui/dialogs/` | 可复用组件、侧边栏／会话面板及详情弹窗 |
@@ -50,8 +51,9 @@ npm run test:smoke
 
 ### 费用与价格更新
 
-- 按全树每条 assistant／compaction 消息实际模型及五类 token 估算。优先 OpenCode 的完整非零价格；有已核实付费对应关系的 Free SKU 可按完整参考价计入 `Est. Cost` 并标注，其他有效零价保留（明确端点例外除外）。价格不完整时整条消息回退，不混用费率。
-- 无法定价显示不可用，部分可定价标注 `partial`，明确免费显示 `$0.00`。估算不含网关加价、区域价、工具费和税费，不代表账单。
+- 按全树每条 assistant／compaction 消息实际模型及五类 token 估算，并排输出三个互相独立的口径：OpenCode 当前目录、插件内置快照、用户自定义价格。三口径互不回退、不混用费率；某口径缺少实际用到的费率只把该条在该口径计为缺失。内置口径中，有已核实付费对应关系的 Free SKU 可按完整参考价计入并标注 `Free usage reference`，其他有效零价保留（明确端点例外除外）。
+- 展示为 `$0.00/$0.00/$0.00`（OpenCode／内置／自定义）。某口径对所有调用都无法计价时显示带单位的 `-`（美元 `$-`，自定义沿用其单位），只对部分调用可计价的口径保留小计并在整个三元组后标注一次 `partial`，明确免费显示 `$0.00`。估算不含网关加价、区域价、工具费和税费，不代表账单。
+- 自定义价格可按模型配置多个时段和输入／输出／缓存读／缓存写费率，并按每条消息创建时间与配置时区匹配；单位由模板决定，不做汇率换算。来源为 `~/.config/opencode/opencode-token-usage.json` 与插件 `options.customPricing`，后者逐模型覆盖前者。
 - 用 models.dev LAB 目录验证 `canonical_model_id` 及精确身份；不按相似名称猜测。Free SKU 本身与付费 SKU 分开，参考估价只用已核实的精确关联；不同计费模式不混用标准价。精确别名与不同名的 LAB／Provider 关联放 `src/core/pricing/aliases.ts`。
 - 仅在快照生成时选价：原厂非零价 > OpenRouter > Vercel > Bedrock > LLM Gateway > 其他最低非零价 > 有效零价，再整条应用 `src/core/pricing/overrides.ts` 的已核实例外。每个标准模型或计费 SKU 只留一个来源，转售报价不是被转售模型的官方价。插件和构建不联网。
 - 每 4 小时的价格工作流在快照变化并检查差异后自动提交、升 patch，显式触发原提交的完整 CI，再复用统一的 npm OIDC 发布链路；无变化不发布，结果以发布工作流和 registry 为准。本地可运行 `npm run prices:update` 并审阅差异。测试用固定夹具验证算法，不锁死 models.dev 动态费率。
@@ -85,7 +87,8 @@ npm run test:smoke
 - 各入口的 Run Time／Time 只显示耗时及估算／不可用／未更新标记，不显示 `Running...` 或动画。正常状态确认显示值为零且无非零估算时隐藏整项；非零毫秒、不可用和未更新仍显示。
 - 侧边栏标题左键点击和 `/token-usage` 打开同一个详情弹窗，不向模型发消息；不注册 `/usage` 别名。命令 ID 为 `opencode-token-usage.show`，命令面板标题为 `Token usage`。拖选、非左键或没有匹配按下的松开不得误触，其他统计行不绑定打开行为。
 - 详情弹窗使用宿主 `centered` 与 `large`（88 列，随终端收窄），布局和条形图随宽度收敛。它分为 Context Window、Last Request、Context Breakdown、Session、By Model 五区，口径互不混用。
-- Last Request 是当前会话最近已上报调用，遵循回退及已完成压缩边界，不依赖上下文上限；时间依次取有效的 `streamed`、`completed`、`created`，缺失则隐藏。Session 为全树汇总，By Model 按费用降序。
+- Last Request 是当前会话最近已上报调用，遵循回退及已完成压缩边界，不依赖上下文上限；时间依次取有效的 `streamed`、`completed`、`created`，缺失则隐藏。Session 为全树汇总，By Model 按三口径合计费用降序。
+- 费用一律显示为 `OpenCode／内置／自定义` 三口径的三元组，例如 `$0.00/$0.00/￥0.00`；某口径无价格时用带单位的 `-`，部分可计价时统一标注一次 `partial`。侧边栏、Session、By Model 与子代理摘要保持一致。
 - Context Breakdown 是最近一次已组装请求的六类文本与工具定义估算，分母为六项估算之和；不能当作实测 Context。只保存分类数值，未捕获或 RPC 不可用时显示不可用；其 `capturedAt` 不能充当 Last Request 时间。
 - 默认紧凑模式使用 K／M 缩写、隐藏零值并合并两类 Tools；`d` 切换详细模式，显示精确数字、零值、工具拆分和 Session 明细。侧边栏始终使用精确数字及原行序。
-- 子代理视图通过 `session.composer.top` 显示 Context、Total、Cost、Time、TPS 单行摘要，不显示快捷键，窄终端优先保留 Time。点击打开居中原生弹窗，复用同一控制器及侧边栏完整面板，Esc 关闭，不额外占用会话高度。
+- 子代理视图通过 `session.composer.top` 显示 Context、Total、Cost、Time、TPS 单行摘要，不显示快捷键，窄终端优先保留 Time。Cost 沿用三口径三元组。点击打开居中原生弹窗，复用同一控制器及侧边栏完整面板，Esc 关闭，不额外占用会话高度。

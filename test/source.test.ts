@@ -43,7 +43,7 @@ test("latest snapshots replace repeated message IDs; inherited history is counte
   assert.equal(snapshot.messages.get("root")?.size, 1);
   const summary = summarize(uniqueMessages(snapshot), snapshot.model.catalog);
   assert.equal(summary.total, 70);
-  assert.ok(Math.abs(summary.cost - 0.00014) < 1e-12);
+  assert.ok(Math.abs(summary.costs.opencode.cost - 0.00014) < 1e-12);
   // The inherited copy `msg_fork_12` is skipped, so its step stays with its origin.
   assert.equal(summary.steps, 2);
 });
@@ -56,7 +56,7 @@ test("fork is a separate root; copied history is charged only to its original so
   assert.equal(snapshot.rootID, "fork");
   const summary = summarize(uniqueMessages(snapshot), snapshot.model.catalog);
   assert.equal(summary.total, 3);
-  assert.equal(summary.cost, 0.000006);
+  assert.equal(summary.costs.opencode.cost, 0.000006);
   assert.equal(summary.steps, 1);
 });
 

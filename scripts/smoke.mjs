@@ -64,7 +64,7 @@ execFileSync("npm", ["install", tarball, "--no-audit", "--no-fund", "--prefer-of
 const plugin = path.join(installation, "node_modules", ...packageName.split("/"));
 const { createSource, loadSnapshot, uniqueMessages, viewedMessages } = await import(path.join(plugin, "dist/services/source.js"));
 const { contextUsage, summarize } = await import(path.join(plugin, "dist/core/usage.js"));
-const { formatDuration, formatTps } = await import(path.join(plugin, "dist/ui/presentation.js"));
+const { formatDuration, formatLensCosts, formatTps } = await import(path.join(plugin, "dist/ui/presentation.js"));
 const { ContextSourceRpc } = await import(path.join(plugin, "dist/services/context/context-rpc.js"));
 const { historicalPerformance, reasoningVisibility } = await import(path.join(plugin, "dist/core/performance.js"));
 const { PerformanceMonitor } = await import(path.join(plugin, "dist/services/performance-monitor.js"));
@@ -640,8 +640,8 @@ const run = async () => {
   let snapshot = await loadSnapshot(source, root.id, new AbortController().signal);
   const firstSummary = summarize(uniqueMessages(snapshot), snapshot.model.catalog);
   assert.equal(firstSummary.total, 1270);
-  assert.equal(firstSummary.cost, 0.00126);
-  assert.equal(firstSummary.costStatus, "complete");
+  assert.equal(firstSummary.costs.opencode.cost, 0.00126);
+  assert.equal(firstSummary.costs.opencode.status, "complete");
   const context = contextUsage(viewedMessages(snapshot), snapshot.model.context);
   assert.equal(context?.used, 1270);
   assert.equal(snapshot.model.context, 128000);
@@ -709,11 +709,11 @@ const run = async () => {
   await scrollToEnd(tui, screen => /By Model/.test(screen) && /usage-test\/small/.test(screen), "model cost in dialog");
   assert.match(tui.screen(), /Token Usage Smoke · usage-test\/small/, "identity line carries session and model");
   tui.send("d");
-  await wait(() => /Rates used for Est\. Cost/.test(tui.screen()), "model rate details rendered");
-  await scrollToEnd(tui, screen => /OpenCode · all incoming sizes · 1 call/.test(screen)
+  await wait(() => /Est\. Cost order: OpenCode \/ built-in snapshot \/ custom/.test(tui.screen()), "model rate details rendered");
+  await scrollToEnd(tui, screen => /OpenCode · OpenCode · all incoming sizes · 1 call/.test(screen)
     && /Input\s+\$2\.00/.test(screen) && /Cache Write\s+\$3\.00/.test(screen), "applied model rates in detailed mode");
   tui.send("d");
-  await scrollToEnd(tui, screen => /By Model/.test(screen) && !/OpenCode · all incoming sizes/.test(screen), "compact mode hides model rates");
+  await scrollToEnd(tui, screen => /By Model/.test(screen) && !/all incoming sizes/.test(screen), "compact mode hides model rates");
   await tui.save("06-usage-dialog-root");
   tui.send("\x1b");
   await wait(() => !/By Model/.test(tui.screen()) && /Context\s+1,270 \/ 128,000/.test(tui.screen()), "close usage dialog");
@@ -738,10 +738,10 @@ const run = async () => {
   await wait(() => /SMOKE_OK/.test(narrowTui.screen()), "narrow TUI session");
   await openTokenUsage(narrowTui, "narrow token-usage command");
   await wait(() => /Used \/ Limit/.test(narrowTui.screen()), "narrow usage dialog");
-  await scrollToEnd(narrowTui, screen => /usage-test\/small\s+\$0\.001\b/.test(screen), "scroll narrow usage to model cost");
+  await scrollToEnd(narrowTui, screen => /usage-test\/small\s+<\$0\.01\/\$-/.test(screen), "scroll narrow usage to model cost");
   narrowTui.send("d");
   await wait(() => /Calls\s+1\b/.test(narrowTui.screen()), "narrow detailed mode rendered");
-  await scrollToEnd(narrowTui, screen => /OpenCode · all incoming sizes · 1 call/.test(screen)
+  await scrollToEnd(narrowTui, screen => /OpenCode · OpenCode · all incoming sizes · 1 call/.test(screen)
     && /Cache Write\s+\$3\.00/.test(screen), "narrow detailed model rates");
   await narrowTui.save("06-narrow-usage-dialog");
   narrowTui.send("\x1b");
@@ -787,7 +787,14 @@ const run = async () => {
   const treeInput = new RegExp(`Input\\s+${(treeCalls * 100).toLocaleString("en-US")}\\b`);
   const treeCache = new RegExp(`Cache Read\\s+${(treeCalls * 1000).toLocaleString("en-US")}\\b`);
   const treeTotal = new RegExp(`Total\\s+${expectedTree.total.toLocaleString("en-US")}\\b`);
-  const treeCostLabel = `$${expectedTree.cost.toFixed(3)}`;
+  // Only the OpenCode lens has a catalog entry for this synthetic provider; the
+  // built-in snapshot and custom lens stay missing for every call.
+  const treeCostLabel = formatLensCosts({
+    opencode: { cost: expectedTree.cost, status: "complete" },
+    builtin: { cost: 0, status: "unavailable" },
+    custom: { cost: 0, status: "unavailable" },
+    template: "$0.00",
+  });
   const rootRunTime = await ownRuntime(root.id), childRunTime = await ownRuntime(child.id);
   assert.ok(rootRunTime > firstRunTime && childRunTime > 0);
   await wait(() => runtimeRow(tui.screen(), rootRunTime), "root runtime excludes separately adding child runtime");
@@ -826,8 +833,9 @@ const run = async () => {
   const tree = summarize(uniqueMessages(snapshot), snapshot.model.catalog);
   assert.equal(tree.total, expectedTree.total);
   assert.equal(tree.steps, treeCalls, "every root and child provider call counts exactly once");
-  assert.ok(Math.abs(tree.cost - expectedTree.cost) < 1e-12);
-  assert.equal(tree.costStatus, "complete");
+  assert.ok(Math.abs(tree.costs.opencode.cost - expectedTree.cost) < 1e-12);
+  assert.equal(tree.costs.opencode.status, "complete");
+  assert.equal(tree.costs.builtin.status, "unavailable");
   assert.equal(contextUsage(viewedMessages(snapshot), snapshot.model.context)?.used, 1270);
   assert.match(childDialogScreen, new RegExp(`Steps\\s+${tree.steps}\\b`), "tree-wide steps in child dialog");
   assert.equal(summarize(viewedMessages(snapshot), snapshot.model.catalog).steps, 1, "viewed session counts only its own step");
@@ -841,7 +849,7 @@ const run = async () => {
   await wait(() => /Context\s+1,270 \/ 32,000 \(4\.0%\)/.test(tui.screen()), "context window follows model switch");
   const switchedSnapshot = await loadSnapshot(source, root.id, new AbortController().signal);
   const switchedSummary = summarize(uniqueMessages(switchedSnapshot), switchedSnapshot.model.catalog);
-  assert.equal(switchedSummary.cost, tree.cost, "model switching does not reprice recorded history");
+  assert.equal(switchedSummary.costs.opencode.cost, tree.costs.opencode.cost, "model switching does not reprice recorded history");
   await openTokenUsage(tui, "token-usage command");
   await wait(() => /Used \/ Limit\s+1\.3K \/ 32\.0K \(4\.0%\)/.test(tui.screen()), "usage after model switch");
   assert.match(tui.screen(), /Token Usage Smoke · usage-test\/large/);
@@ -875,17 +883,22 @@ const run = async () => {
   await wait(async () => (await client.message.list({ sessionID: officialTarget.id })).data.some(m => m.type === "assistant" && m.tokens), "official fallback usage");
   const officialSnapshot = await loadSnapshot(source, officialTarget.id, new AbortController().signal);
   const officialSummary = summarize(uniqueMessages(officialSnapshot), officialSnapshot.model.catalog);
-  assert.ok(Math.abs(officialSummary.cost - 0.000149) < 1e-12);
-  assert.equal(officialSummary.costStatus, "complete");
+  // OpenCode has no price for this model; the packaged snapshot provides the rate.
+  assert.ok(Math.abs(officialSummary.costs.builtin.cost - 0.000149) < 1e-12);
+  assert.equal(officialSummary.costs.builtin.status, "complete");
+  assert.equal(officialSummary.costs.opencode.status, "unavailable");
+  const officialCostLabel = formatLensCosts(officialSummary.costs);
+  assert.equal(officialCostLabel, "$-/<$0.01/$-");
   const officialTui = openTui(officialTarget.id);
-  await wait(() => /Est\. Cost\s+<\$0\.001/.test(officialTui.screen()), "official fallback cost in sidebar");
+  await wait(() => officialTui.screen().split("\n").some(line => line.includes("Est. Cost") && line.includes(officialCostLabel)),
+    "official fallback cost in sidebar");
   officialTui.send("/token-usage");
   await new Promise(resolve => setTimeout(resolve, 250));
   officialTui.send("\r");
   await wait(() => /By Model/.test(officialTui.screen()), "official fallback usage dialog");
   officialTui.send("d");
   await wait(() => /Calls/.test(officialTui.screen()), "official fallback detailed mode");
-  await scrollToEnd(officialTui, screen => /Built-in snapshot · ≤272,000 incoming · 1 call/.test(screen)
+  await scrollToEnd(officialTui, screen => /Built-in · Built-in snapshot · ≤272,000 incoming · 1 call/.test(screen)
     && /Input\s+\$0\.20/.test(screen), "fallback rate source in detailed mode");
   officialTui.send("\x1b");
   await officialTui.save("09-official-price-fallback");
@@ -1043,7 +1056,7 @@ const run = async () => {
   const forkSummary = summarize(uniqueMessages(forkSnapshot), forkSnapshot.model.catalog);
   assert.equal(forkSummary.total, 1270, "only the fork's own call is charged");
   assert.equal(forkSummary.steps, 1);
-  assert.equal(forkSummary.cost, 0.00126);
+  assert.equal(forkSummary.costs.opencode.cost, 0.00126);
   assert.ok(await ownRuntime(fork.id) > 0, "the fork counts its own later execution");
   console.log("PASS: real forks retain copy IDs, independent roots, inherited context and source-only billing");
 
@@ -1182,7 +1195,7 @@ const run = async () => {
   const firstTurnRuntime = { session: firstTurnTarget.id, firstInput: firstInput.time.created, deliveries: deliveries.map(input => input.id), beforeSynthetic, afterSynthetic, reopened: reopenedFirstTurn, focused: focusedFirstTurn, compact: compactFirstTurn, detailed: detailedFirstTurn, native: firstTurnNative };
   console.log("PASS: first-turn synthetic/tool continuations, new TUI restoration and terminal refocus retain elapsed runtime before the first idle");
 
-  await writeFile(path.join(work, "result.json"), JSON.stringify({ version: host.version, binary: opencode, root: root.id, child: child.id, switchTarget: switchTarget.id, officialTarget: officialTarget.id, total: tree.total, calls: treeCalls, cost: tree.cost, officialFallbackCost: officialSummary.cost, performance, nativePerformance, switchPerformance, responses: { session: responsesTarget.id, live: responsesLive, performance: responsesPerformance }, concentratedResponses, runtime: runtimeResults, firstTurnRuntime, performanceLifecycle: { sessions: waitingIDs, acceleratedAge: age, waitingTtft, activitySnapshots }, context: { used: 1270, limitBefore: 128000, limitAfter: 32000, percentAfter: "4.0" }, hostSemantics: { session: semanticsTarget.id, fork: fork.id, inheritedCopies: inherited.length, forkTotal: forkSummary.total, compactionStatus: compaction.status }, package: packageFile, files }, null, 2));
+  await writeFile(path.join(work, "result.json"), JSON.stringify({ version: host.version, binary: opencode, root: root.id, child: child.id, switchTarget: switchTarget.id, officialTarget: officialTarget.id, total: tree.total, calls: treeCalls, cost: tree.costs.opencode.cost, officialFallbackCost: officialSummary.costs.builtin.cost, performance, nativePerformance, switchPerformance, responses: { session: responsesTarget.id, live: responsesLive, performance: responsesPerformance }, concentratedResponses, runtime: runtimeResults, firstTurnRuntime, performanceLifecycle: { sessions: waitingIDs, acceleratedAge: age, waitingTtft, activitySnapshots }, context: { used: 1270, limitBefore: 128000, limitAfter: 32000, percentAfter: "4.0" }, hostSemantics: { session: semanticsTarget.id, fork: fork.id, inheritedCopies: inherited.length, forkTotal: forkSummary.total, compactionStatus: compaction.status }, package: packageFile, files }, null, 2));
 };
 
 try {

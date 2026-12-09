@@ -24,8 +24,8 @@ test("repeated events coalesce and updated messages replace old totals; model sw
   source.context = 64_000;
   events.emit("session.model.selected");
   await until(() => state.model === "test/expensive");
-  assert.equal(state.summary?.cost, 0.00004);
-  assert.equal(state.summary?.costStatus, "complete");
+  assert.equal(state.summary?.costs.opencode.cost, 0.00004);
+  assert.equal(state.summary?.costs.opencode.status, "complete");
   assert.deepEqual(state.context, { used: 20, limit: 64_000, percent: 20 / 64_000 * 100 });
   source.context = undefined;
   events.emit("session.model.selected");
@@ -122,13 +122,13 @@ test("staged revert changes viewed context without subtracting historical tree c
   await until(() => state.status === "ready");
   assert.equal(state.context?.used, 40);
   assert.equal(state.details?.request?.total, 40);
-  const total = state.summary?.total, cost = state.summary?.cost;
+  const total = state.summary?.total, cost = state.summary?.costs;
   source.sessions.set("root", { ...session("root"), revert: { messageID: "b" } as NonNullable<ReturnType<typeof session>["revert"]> });
   events.emit("session.revert.staged");
   await until(() => state.context?.used === 20);
   assert.equal(state.details?.request?.total, 20);
   assert.equal(state.summary?.total, total);
-  assert.equal(state.summary?.cost, cost);
+  assert.deepEqual(state.summary?.costs, cost);
   source.sessions.set("root", session("root"));
   events.emit("session.revert.cleared");
   await until(() => state.context?.used === 40);
@@ -165,7 +165,7 @@ test("detailed view shares tree totals with the sidebar and retains a complete r
   await until(() => state.status === "ready");
   assert.equal(state.summary?.total, 40);
   assert.equal(state.details?.models[0]?.tokens, 40);
-  assert.equal(state.details?.models[0]?.cost, state.summary?.cost);
+  assert.equal(state.details?.models[0]?.costs.opencode.cost, state.summary?.costs.opencode.cost);
   assert.equal(state.details?.models[0]?.appliedRates[0]?.source, "OpenCode");
   assert.equal(state.details?.models[0]?.appliedRates[0]?.calls, 2);
   assert.equal(state.details?.request?.total, 30);
