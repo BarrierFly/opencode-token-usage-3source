@@ -84,6 +84,35 @@ test("a model without a custom rule has no discount row", async t => {
   assert.equal(state.discount, undefined);
 });
 
+test("a per-category discount without a uniform multiplier still shows and refreshes", async t => {
+  const source = new FakeSource(), events = new Events();
+  source.sessions.set("root", { ...session("root"), model: { providerID: "p", id: "m" } });
+  const config = parseCustomPricing({
+    timezone: "Asia/Shanghai",
+    models: { "p/m": {
+      prices: { input: 10, output: 20 },
+      discount: { input: 0.5 },
+      discountWindows: [{ windows: [{ start: "22:00", end: "06:00" }], discount: { output: 2 } }],
+    } },
+  });
+  let state: UsageState = { status: "loading" };
+  const controller = new UsageController(source, events.subscribe, value => { state = value; }, 2, 3_000, 2,
+    undefined, false, undefined, () => config);
+  t.after(() => controller.dispose());
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: WEDNESDAY_1030 });
+  controller.select("root");
+  t.mock.timers.tick(2);
+  await flush();
+  assert.equal(state.status, "ready");
+  assert.equal(state.discount?.multiplier, undefined);
+  assert.deepEqual(state.discount?.factors, { input: 0.5, output: 1, cacheRead: 1, cacheWrite: 1 });
+  assert.equal(state.discount?.nextAt, WEDNESDAY_2200);
+  assert.deepEqual(state.discount?.nextFactors, { input: 0.5, output: 2, cacheRead: 1, cacheWrite: 1 });
+  t.mock.timers.tick(WEDNESDAY_2200 - WEDNESDAY_1030 + 50);
+  await flush();
+  assert.deepEqual(state.discount?.factors, { input: 0.5, output: 2, cacheRead: 1, cacheWrite: 1 });
+});
+
 test("a discount that only changes at an unrelated model event cannot leak across sessions", async t => {
   const source = new FakeSource(), events = new Events();
   source.sessions.set("root", { ...session("root"), model: { providerID: "p", id: "m" } });

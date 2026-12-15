@@ -3,7 +3,7 @@ import { For, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import type { ContextUsage, ModelCost, PriceLens, RequestDetails, Summary } from "../../core/types.js";
 import { priceLenses } from "../../core/types.js";
-import { bar, breakdownRows, countLabel, formatCompact, formatCostsWithOriginal, formatDiscount, formatRateTier, rateRows, requestRows, summaryRows } from "../presentation.js";
+import { bar, breakdownRows, countLabel, formatCompact, formatCostsWithOriginal, formatDiscount, formatDiscountFactors, formatRateTier, rateRows, requestRows, summaryRows } from "../presentation.js";
 import { CostTriple } from "../components/CostTriple.js";
 import type { ContextSources } from "../../services/context/context-sources.js";
 
@@ -183,7 +183,7 @@ export function ByModelSection(props: {
             </Show>
             <Show when={props.detailed()}>
               <For each={model.appliedRates}>{(rates) => {
-                const factor = formatDiscount(rates.discount);
+                const factor = rates.discount !== undefined ? formatDiscount(rates.discount) : formatDiscountFactors(rates.discountFactors);
                 return (
                   <box marginTop={1}>
                     <text fg={props.theme().muted} wrapMode="word">{LENS_TITLES[rates.lens]} · {rates.source} · {formatRateTier(rates)} · {countLabel(rates.calls, "call")}{factor ? ` · ${factor}` : ""}</text>

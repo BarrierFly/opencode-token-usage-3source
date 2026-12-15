@@ -1,9 +1,9 @@
 import { billingMode } from "./pricing/price-identity.js";
 import { builtInPrice, freeReferencePrice } from "./pricing/pricing.js";
-import { customQuote, customTemplate, DEFAULT_CUSTOM_TEMPLATE } from "./pricing/custom.js";
+import { customQuote, customTemplate, DEFAULT_CUSTOM_TEMPLATE, isNeutralFactors, uniformFactor } from "./pricing/custom.js";
 import type { CustomPricing } from "./pricing/custom.js";
 import { priceLenses } from "./types.js";
-import type { AppliedRates, ContextUsage, Costs, CostLens, CostStatus, ModelCost, ModelRef, Price, PriceCatalog, PriceLens, PriceSource, RequestDetails, Summary, TokenInput, Tokens, UsageMessage } from "./types.js";
+import type { AppliedRates, ContextUsage, Costs, CostLens, CostStatus, ModelCost, ModelRef, Price, PriceCatalog, PriceLens, PriceSource, RequestDetails, Summary, TokenInput, TokenRateFactors, Tokens, UsageMessage } from "./types.js";
 
 export const modelKey = (model: Pick<ModelRef, "providerID" | "id">) => `${model.providerID}/${model.id}`;
 
@@ -42,8 +42,10 @@ interface LensQuote {
   source: PriceSource;
   price: Price;
   prices: readonly Price[];
-  /** Applied custom multiplier; omitted when the lens cannot be discounted. */
+  /** Applied uniform custom factor; omitted when neutral or categories differ. */
   discount?: number;
+  /** Applied per-category custom factors when they differ; omitted otherwise. */
+  discountFactors?: TokenRateFactors;
   /** Base amount at the rule's own rates, used only to show the pre-factor price. */
   original?: number;
 }
@@ -51,14 +53,16 @@ interface LensQuote {
 /** One quote per lens is independent: a lens either prices the call or reports nothing. */
 type MessageQuotes = Readonly<Record<PriceLens, LensQuote | undefined>>;
 
-function quote(tokens: Tokens, prices: readonly Price[], source: PriceSource, discount?: number): LensQuote | undefined {
+function quote(tokens: Tokens, prices: readonly Price[], source: PriceSource, factors?: TokenRateFactors): LensQuote | undefined {
   const value = estimate(tokens, prices);
   const price = selectedPrice(tokens, prices);
   if (value.defaultPrice || !price) return undefined;
   // A neutral factor is not a discount, so it is omitted from applied rates.
+  const uniform = factors && !isNeutralFactors(factors) ? uniformFactor(factors) : undefined;
   return {
     cost: value.cost, source, price, prices,
-    ...(discount === undefined || discount === 1 ? {} : { discount }),
+    ...(uniform === undefined ? {} : { discount: uniform }),
+    ...(factors === undefined || isNeutralFactors(factors) || uniform !== undefined ? {} : { discountFactors: factors }),
   };
 }
 
@@ -102,12 +106,12 @@ function priceMessage(
   if (!model) return { quotes: { opencode: undefined, builtin: undefined, custom: undefined } };
   const resolved = customQuote(custom, model, createdAt);
   if (!resolved) return { quotes: { opencode: opencodeQuote(tokens, model, catalog), builtin: builtinQuote(tokens, model), custom: undefined } };
-  const charged = quote(tokens, resolved.prices, "Custom", resolved.multiplier);
+  const charged = quote(tokens, resolved.prices, "Custom", resolved.factors);
   // The base total prices the same schedule under the same completeness rules,
   // so a partially priced call stays partial in both. A neutral factor needs no
   // second estimate: its base amount is by definition the charged amount, and
   // undiscounted calls must still contribute to a mixed peak/off-peak base.
-  const base = resolved.multiplier === 1 ? charged : quote(tokens, resolved.basePrices, "Custom");
+  const base = isNeutralFactors(resolved.factors) ? charged : quote(tokens, resolved.basePrices, "Custom");
   return {
     quotes: {
       opencode: opencodeQuote(tokens, model, catalog),
@@ -140,6 +144,7 @@ function appliedRates(lens: PriceLens, value: LensQuote): AppliedRates {
     lowerExclusive,
     upperInclusive: Number.isFinite(next) ? next : undefined,
     ...(value.discount === undefined ? {} : { discount: value.discount }),
+    ...(value.discountFactors === undefined ? {} : { discountFactors: value.discountFactors }),
     calls: 1,
     rates: {
       input: validRate(value.price.input),
@@ -252,7 +257,7 @@ export function summarizeModels(messages: Iterable<UsageMessage>, catalog: Price
       group.tallies[name].known++;
       if (value.original !== undefined) group.tallies[name].original = (group.tallies[name].original ?? 0) + value.original;
       const applied = appliedRates(name, value);
-      const rateKey = JSON.stringify([applied.lens, applied.source, applied.lowerExclusive, applied.upperInclusive, applied.discount, ...Object.values(applied.rates)]);
+      const rateKey = JSON.stringify([applied.lens, applied.source, applied.lowerExclusive, applied.upperInclusive, applied.discount, applied.discountFactors, ...Object.values(applied.rates)]);
       const existing = group.rates.get(rateKey);
       if (existing) existing.calls++;
       else group.rates.set(rateKey, applied);

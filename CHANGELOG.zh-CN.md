@@ -6,6 +6,13 @@
 
 价格条目反映对应版本的内置快照，不代表当前费率或提供商账单。当前用法与统计口径见 [README.zh-CN.md](README.zh-CN.md)，历史检查及验证边界见[验证记录](docs/verification.md)。
 
+## [0.5.38] - 2026-12-15
+
+### 新增
+
+- 自定义计价支持按 token 分类设置不同折扣。`discount`（以及 `discountWindows` 条目，含 `multiplier`／`factor` 别名）在提供商级或模型级都可以写成 `{ "input": 0.5, "output": 1, "cacheRead": 2 }` 这样的对象：省略的分类保持 `1`，`output` 同时作用于 reasoning token，命中的各级对每个分类分别相乘。原先固定一个数字的写法仍然有效，并同时作用于全部分类。
+- 分类倍率不同时，`Discount`、`Next` 与 By Model 详细模式费率行会逐项列出有变化的分类（如 `input 0.5×, cacheRead 2×`），详细模式保留百分比；未折扣原价与中性因子隐藏也按同一组分类因子计算。
+
 ## [0.5.37] - 2026-12-09
 
 ### 变更

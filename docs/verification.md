@@ -1,3 +1,17 @@
+# 自定义计价按 token 分类折扣（2026-12-15）
+
+## 改动
+
+`discount`（提供商级、模型级与 `discountWindows` 条目，含 `multiplier`／`factor` 别名）现在既接受原来的数字，也接受 `{ "input": 0.5, "output": 1, "cacheRead": 2 }` 这样的分类对象：
+
+- 对象只接受 `input`、`output`、`cacheRead`、`cacheWrite`，每项为非负有限数字；省略或无效分类按 `1` 处理，全部无效时整个因子被丢弃。`output` 同时作用于按输出费率计费的 reasoning token。
+- 四级命中因子对每个分类分别相乘。内部以四分类因子向量统一计算计价、原价、分组与状态；所有分类因子相同时仍保留 `multiplier` 便捷字段与原有单一倍率展示，分类不同时 `multiplier` 省略，`factors` 给出完整分类因子。
+- `Discount`／`Next` 行与 By Model 详细费率行在分类不同时逐项列出有变化的分类，详细模式带百分比；中性判断、原价删除线与控制器边界刷新沿用同一套分类因子。
+
+## 验证
+
+本地：`npm run lint`、`npm run typecheck`、`npm run build`，以及 `test/*.test.ts` 全部通过（新增解析、分类计价、reasoning 跟随 output、四级分类相乘、应用费率分组、状态行与控制器刷新断言）。`npm test` 中 `.mjs` 发布／价格更新测试仍受本机 Windows 环境限制（缺少 npm PATH、符号链接 EPERM 与 core.autocrlf），与本次改动无关。未执行真实宿主冒烟。
+
 # 折扣行拆分为 Discount 与 Next 两行（2026-12-09）
 
 ## 改动

@@ -5,7 +5,7 @@ import {
   mergeCustomPricing, parseCustomPricing, parseTemplate, renderTemplate,
 } from "../src/core/pricing/custom.js";
 import { summarize, summarizeModels } from "../src/core/usage.js";
-import { formatDiscount, formatLensCosts } from "../src/ui/presentation.js";
+import { formatDiscount, formatDiscountFactors, formatLensCosts } from "../src/ui/presentation.js";
 import type { UsageMessage } from "../src/core/types.js";
 
 // 2026-12-09 02:30 UTC is 10:30 in Asia/Shanghai (Wednesday, ISO 3).
@@ -336,5 +336,97 @@ test("discount labels distinguish reductions, markups and the neutral factor", (
   assert.equal(formatDiscount(0.72), "0.72× (28% off)");
   assert.equal(formatDiscount(1.25), "1.25× (25% markup)");
   assert.equal(formatDiscount(0), "0× (100% off)");
+});
+
+test("per-category discounts parse beside scalar factors and drop invalid fields", () => {
+  const parsed = parseCustomPricing({
+    providers: {
+      p: { discount: { input: 0.5, output: 1, cacheRead: 2, cacheWrite: -1, unknown: 3 } },
+      q: { discount: { input: "0.5" } },
+      r: { discount: 0.7 },
+    },
+    models: {
+      "p/m": { prices: { input: 1 }, discount: { input: 0.5, output: "bad", cacheRead: 2 } },
+      "p/w": { prices: { input: 1 }, discountWindows: [{ discount: { output: 0.25 } }] },
+    },
+  });
+  assert.deepEqual(parsed.providers.p?.discount, { input: 0.5, output: 1, cacheRead: 2 });
+  assert.equal(parsed.providers.q, undefined);
+  assert.equal(parsed.providers.r?.discount, 0.7);
+  assert.deepEqual(parsed.models["p/m"]?.discount, { input: 0.5, cacheRead: 2 });
+  assert.deepEqual(parsed.models["p/w"]?.discountWindows?.[0]?.discount, { output: 0.25 });
+});
+
+test("per-category discounts scale only their token category and reasoning follows output", () => {
+  const config = parseCustomPricing({ models: {
+    "p/m": {
+      prices: { input: 10, output: 20, cacheRead: 1, cacheWrite: 2 },
+      discount: { input: 0.5, output: 2, cacheRead: 1, cacheWrite: 0 },
+    },
+  } });
+  const model = { providerID: "p", id: "m" };
+  const quote = customQuote(config, model, WEDNESDAY_1030)!;
+  assert.equal(quote.prices[0]?.input, 5);
+  assert.equal(quote.prices[0]?.output, 40);
+  assert.equal(quote.prices[0]?.cache?.read, 1);
+  assert.equal(quote.prices[0]?.cache?.write, 0);
+  assert.deepEqual(quote.factors, { input: 0.5, output: 2, cacheRead: 1, cacheWrite: 0 });
+  assert.equal(quote.multiplier, undefined);
+  const summary = summarize([{
+    id: "a", type: "assistant", model,
+    tokens: { input: 1_000_000, output: 1_000_000, reasoning: 1_000_000, cache: { read: 1_000_000, write: 1_000_000 } },
+  }], new Map(), config);
+  // 5 input + 40 output + 40 reasoning + 1 cache read + 0 cache write.
+  assert.ok(Math.abs(summary.costs.custom.cost - 86) < 1e-9);
+  // The original total uses the unmodified schedule rates for the same call.
+  assert.ok(Math.abs(summary.costs.customOriginal! - 53) < 1e-9);
+});
+
+test("four discount levels multiply independently per token category", () => {
+  const config = parseCustomPricing({
+    timezone: "Asia/Shanghai",
+    providers: {
+      p: {
+        discount: { input: 0.5, cacheRead: 2 },
+        discountWindows: [{ windows: [{ start: "09:00", end: "12:00" }], discount: { output: 0.25 } }],
+      },
+    },
+    models: {
+      "p/m": {
+        prices: { input: 10, output: 20, cacheRead: 4, cacheWrite: 8 },
+        discount: { input: 0.8, output: 2 },
+        discountWindows: [{ windows: [{ start: "09:00", end: "12:00" }], discount: { cacheRead: 0.5, cacheWrite: 0.25 } }],
+      },
+    },
+  });
+  const model = { providerID: "p", id: "m" };
+  const quote = customQuote(config, model, WEDNESDAY_1030)!;
+  assert.deepEqual(quote.factors, { input: 0.4, output: 0.5, cacheRead: 1, cacheWrite: 0.25 });
+  assert.equal(quote.prices[0]?.input, 4);
+  assert.equal(quote.prices[0]?.output, 10);
+  assert.equal(quote.prices[0]?.cache?.read, 4);
+  assert.equal(quote.prices[0]?.cache?.write, 2);
+  const summary = summarize([{
+    id: "a", type: "assistant", model, time: { created: WEDNESDAY_1030 },
+    tokens: { input: 1_000_000, output: 1_000_000, cache: { read: 1_000_000, write: 1_000_000 } },
+  }], new Map(), config);
+  assert.ok(Math.abs(summary.costs.custom.cost - 20) < 1e-9);
+});
+
+test("applied rates keep per-category factors distinct from a uniform discount", () => {
+  const config = parseCustomPricing({ models: {
+    "p/m": { prices: { input: 10, output: 20 }, discount: { input: 0.5, output: 2 } },
+  } });
+  const row = summarizeModels([{
+    id: "a", type: "assistant", model: { providerID: "p", id: "m" },
+    tokens: { input: 1_000_000, output: 1_000_000 },
+  }], new Map(), config)[0]!;
+  const applied = row.appliedRates.find(rate => rate.lens === "custom")!;
+  assert.equal(applied.discount, undefined);
+  assert.deepEqual(applied.discountFactors, { input: 0.5, output: 2, cacheRead: 1, cacheWrite: 1 });
+  assert.equal(applied.rates.input, 5);
+  assert.equal(applied.rates.output, 40);
+  assert.equal(formatDiscountFactors(applied.discountFactors), "input 0.5× (50% off), output 2× (100% markup)");
+  assert.equal(formatDiscountFactors({ input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }), undefined);
 });
 

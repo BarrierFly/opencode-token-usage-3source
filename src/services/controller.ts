@@ -9,7 +9,7 @@ import { RuntimeMonitor } from "./runtime-monitor.js";
 import type { ContextSources } from "./context/context-sources.js";
 import { contextUsage, requestDetails, summarize, summarizeModels } from "../core/usage.js";
 import type { ContextUsage, ModelCost, ModelRef, RequestDetails, Summary } from "../core/types.js";
-import { customDiscountStatus } from "../core/pricing/custom.js";
+import { customDiscountStatus, isNeutralFactors } from "../core/pricing/custom.js";
 import type { CustomDiscountStatus, CustomPricing } from "../core/pricing/custom.js";
 
 export interface UsageState {
@@ -46,10 +46,10 @@ const MAX_DISCOUNT_TIMER = 2 ** 31 - 1;
 
 /** Everything that changes what the discount row renders, ignoring resolution time. */
 const discountSignature = (value: CustomDiscountStatus | undefined): string => JSON.stringify([
-  value?.multiplier ?? null,
+  value?.factors ?? null,
   value?.active.map(window => [window.start, window.end, window.days ?? []]),
   value?.nextAt ?? null,
-  value?.nextMultiplier ?? null,
+  value?.nextFactors ?? null,
   value?.nextActive?.map(window => [window.start, window.end, window.days ?? []]),
   value?.timezone ?? null,
 ]);
@@ -226,7 +226,7 @@ export class UsageController {
     if (this.disposed || this.state.status !== "ready" || !this.activeModel) return;
     const custom = this.customPricing?.();
     const resolved = customDiscountStatus(custom, this.activeModel, Date.now());
-    const next = resolved && (resolved.multiplier !== 1 || resolved.nextAt !== undefined || resolved.active.length)
+    const next = resolved && (!isNeutralFactors(resolved.factors) || resolved.nextAt !== undefined || resolved.active.length)
       ? resolved : undefined;
     if (next === undefined) {
       if (this.state.discount !== undefined) {
@@ -332,7 +332,7 @@ export class UsageController {
           const active = this.activeModel;
           if (!active) return {};
           const discount = customDiscountStatus(custom, active, Date.now());
-          return discount && (discount.multiplier !== 1 || discount.nextAt !== undefined || discount.active.length)
+          return discount && (!isNeutralFactors(discount.factors) || discount.nextAt !== undefined || discount.active.length)
             ? { discount } : {};
         })(),
       });

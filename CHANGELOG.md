@@ -6,6 +6,13 @@ Major features, behavior changes, and fixes are listed in reverse version order.
 
 Price entries reflect the built-in snapshot for that version and do not represent current rates or provider bills. See [README.md](README.md) for current usage and statistics conventions, and the [verification record](docs/verification.md) for historical checks and validation boundaries.
 
+## [0.5.38] - 2026-12-15
+
+### Added
+
+- Per-category discount factors for custom pricing. A `discount` (or `discountWindows` entry, including the `multiplier`/`factor` aliases) can now be an object such as `{ "input": 0.5, "output": 1, "cacheRead": 2 }` at the provider or model level; omitted categories stay at `1`, `output` also applies to reasoning tokens, and matching levels multiply each category independently. The original single-number form remains valid and applies to every category.
+- `Discount`, `Next`, and By Model detailed rate rows name each changed category when per-category factors differ (`input 0.5×, cacheRead 2×`); detailed mode keeps percentages. The pre-discount original amount and neutral-factor hiding follow the same per-category factors.
+
 ## [0.5.37] - 2026-12-09
 
 ### Changed

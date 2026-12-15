@@ -1,4 +1,4 @@
-import type { ModelRef, Price } from "../types.js";
+import type { ModelRef, Price, TokenRateFactors } from "../types.js";
 
 /**
  * User-configured custom prices. Every rate is per 1M tokens in whatever unit
@@ -37,13 +37,22 @@ export interface CustomSchedule {
 export interface CustomDiscountWindow {
   /** Windows this factor covers. An entry without windows is the catch-all fallback. */
   windows?: readonly CustomWindow[];
-  discount: number;
+  discount: CustomDiscount;
 }
+
+/** Per-category multiplicative factors; omitted categories stay at the original price. */
+export type CustomDiscountRates = Partial<TokenRateFactors>;
+
+/**
+ * A uniform factor or an object with per-category factors. `output` also
+ * applies to reasoning tokens, which are priced at the output rate.
+ */
+export type CustomDiscount = number | CustomDiscountRates;
 
 /** Provider-wide factors keyed by provider ID. `*` is the fallback entry. */
 export interface CustomProviderRule {
   /** Always-on factor for every call of this provider. */
-  discount?: number;
+  discount?: CustomDiscount;
   /** Extra factors for matching time windows. */
   discountWindows?: readonly CustomDiscountWindow[];
 }
@@ -51,7 +60,7 @@ export interface CustomProviderRule {
 export interface CustomModelRule {
   template?: string;
   /** Always-on factor for this model, on top of the provider level. */
-  discount?: number;
+  discount?: CustomDiscount;
   /** Extra factors for matching time windows. */
   discountWindows?: readonly CustomDiscountWindow[];
   schedules: readonly CustomSchedule[];
@@ -97,9 +106,29 @@ function parsePrices(value: unknown): CustomRates | undefined {
  */
 const parseMultiplier = (value: unknown): number | undefined => finiteNonNegative(value);
 
+/** Per-category factors: each present field must be a finite non-negative number. */
+function parseDiscountRates(value: unknown): CustomDiscountRates | undefined {
+  const source = record(value);
+  if (!source) return undefined;
+  const factors: CustomDiscountRates = {};
+  const input = parseMultiplier(source.input);
+  const output = parseMultiplier(source.output);
+  const cacheRead = parseMultiplier(source.cacheRead);
+  const cacheWrite = parseMultiplier(source.cacheWrite);
+  if (input !== undefined) factors.input = input;
+  if (output !== undefined) factors.output = output;
+  if (cacheRead !== undefined) factors.cacheRead = cacheRead;
+  if (cacheWrite !== undefined) factors.cacheWrite = cacheWrite;
+  return Object.keys(factors).length ? factors : undefined;
+}
+
+/** Accepts both the original scalar factor and an object of per-category factors. */
+const parseDiscount = (value: unknown): CustomDiscount | undefined =>
+  typeof value === "number" ? parseMultiplier(value) : parseDiscountRates(value);
+
 /** `discount` is the documented field; `multiplier`/`factor` are accepted aliases. */
-const readMultiplier = (source: Record<string, unknown>): number | undefined =>
-  parseMultiplier(source.discount ?? source.multiplier ?? source.factor);
+const readDiscount = (source: Record<string, unknown>): CustomDiscount | undefined =>
+  parseDiscount(source.discount ?? source.multiplier ?? source.factor);
 
 const CLOCK = /^(\d{1,2}):(\d{2})$/;
 
@@ -162,7 +191,7 @@ function parseRule(value: unknown): CustomModelRule | undefined {
     if (single) schedules.push(single);
   }
   const template = typeof source.template === "string" ? source.template : undefined;
-  const discount = readMultiplier(source);
+  const discount = readDiscount(source);
   const discountWindows = parseDiscountWindows(source);
   return schedules.length ? {
     ...(template === undefined ? {} : { template }),
@@ -184,7 +213,7 @@ function parseDiscountWindows(source: Record<string, unknown>): readonly CustomD
 function parseDiscountWindow(value: unknown): CustomDiscountWindow | undefined {
   const source = record(value);
   if (!source) return undefined;
-  const discount = readMultiplier(source);
+  const discount = readDiscount(source);
   if (discount === undefined) return undefined;
   // As with schedules, a window list whose entries all fail to parse collapses
   // to the documented fallback form (an entry without windows). Misconfigured
@@ -198,7 +227,7 @@ function parseDiscountWindow(value: unknown): CustomDiscountWindow | undefined {
 function parseProviderRule(value: unknown): CustomProviderRule | undefined {
   const source = record(value);
   if (!source) return undefined;
-  const discount = readMultiplier(source);
+  const discount = readDiscount(source);
   const discountWindows = parseDiscountWindows(source);
   return discount === undefined && discountWindows === undefined
     ? undefined
@@ -379,14 +408,53 @@ function matchDiscountEntry(
   return fallback;
 }
 
+const neutralFactors = (): TokenRateFactors => ({ input: 1, output: 1, cacheRead: 1, cacheWrite: 1 });
+
+/** Resolve a scalar or per-category factor into all four categories; omitted categories stay 1. */
+export function discountFactors(discount: CustomDiscount | undefined): TokenRateFactors {
+  if (discount === undefined) return neutralFactors();
+  if (typeof discount === "number") {
+    return { input: discount, output: discount, cacheRead: discount, cacheWrite: discount };
+  }
+  return {
+    input: discount.input ?? 1,
+    output: discount.output ?? 1,
+    cacheRead: discount.cacheRead ?? 1,
+    cacheWrite: discount.cacheWrite ?? 1,
+  };
+}
+
+/** True when every category is at the original price (within floating-point noise). */
+export function isNeutralFactors(factors: TokenRateFactors): boolean {
+  return [factors.input, factors.output, factors.cacheRead, factors.cacheWrite]
+    .every(factor => Math.abs(factor - 1) <= 1e-12);
+}
+
+/** The shared factor when all categories match; undefined when they differ. */
+export function uniformFactor(factors: TokenRateFactors): number | undefined {
+  const values = [factors.input, factors.output, factors.cacheRead, factors.cacheWrite];
+  return values.every(value => Math.abs(value - values[0]!) <= 1e-12) ? values[0] : undefined;
+}
+
+function multiplyFactors(left: TokenRateFactors, right: TokenRateFactors): TokenRateFactors {
+  return {
+    input: left.input * right.input,
+    output: left.output * right.output,
+    cacheRead: left.cacheRead * right.cacheRead,
+    cacheWrite: left.cacheWrite * right.cacheWrite,
+  };
+}
+
 /** Resolved custom rule for one message: absolute per-1M prices plus the display template. */
 export interface CustomQuote {
   prices: readonly Price[];
   /** The schedule's own rates before any factor is applied. */
   basePrices: readonly Price[];
   template: string;
-  /** Product of every applied factor; 1 when no discount or markup matched. */
-  multiplier: number;
+  /** Product of every applied factor per token category; all 1 when neutral. */
+  factors: TokenRateFactors;
+  /** Common factor when every category shares it; omitted when categories differ. */
+  multiplier?: number;
 }
 
 /**
@@ -419,21 +487,6 @@ function providerRule(config: CustomPricing | undefined, model: ModelRef): Custo
   };
 }
 
-/**
- * Four independent levels multiply: the provider's always-on factor, a matching
- * provider time window, the model's always-on factor and a matching model time
- * window. Omitted levels are 1, so a factor below 1 stacks into a larger
- * discount, a factor above 1 stacks into a markup, and a zero at any level
- * makes the call free.
- */
-function discountMultiplier(
-  config: CustomPricing | undefined, model: ModelRef, time: LocalTime,
-): number {
-  // The same resolver feeds the status display, so the amount a call is charged
-  // and the factor shown next to it can never diverge.
-  return discountState(config, model, time).multiplier;
-}
-
 /** The display template a model's custom lens uses when no schedule is active. */
 export function customTemplate(config: CustomPricing | undefined, model: ModelRef): string {
   return customRule(config, model)?.template ?? config?.template ?? DEFAULT_CUSTOM_TEMPLATE;
@@ -446,11 +499,12 @@ export function customQuote(config: CustomPricing | undefined, model: ModelRef, 
   const time = localTime(createdAt ?? Date.now(), config.timezone);
   const schedule = matchSchedule(rule, time);
   if (!schedule) return undefined;
-  const multiplier = discountMultiplier(config, model, time);
+  const factors = discountState(config, model, time).factors;
+  const multiplier = uniformFactor(factors);
   const scale = (rate: number | undefined, factor: number) => rate === undefined ? undefined : rate * factor;
   const rates = schedule.prices;
-  const input = scale(rates.input, multiplier), output = scale(rates.output, multiplier);
-  const cacheRead = scale(rates.cacheRead, multiplier), cacheWrite = scale(rates.cacheWrite, multiplier);
+  const input = scale(rates.input, factors.input), output = scale(rates.output, factors.output);
+  const cacheRead = scale(rates.cacheRead, factors.cacheRead), cacheWrite = scale(rates.cacheWrite, factors.cacheWrite);
   const price: Price = {
     ...(input === undefined ? {} : { input }),
     ...(output === undefined ? {} : { output }),
@@ -470,7 +524,8 @@ export function customQuote(config: CustomPricing | undefined, model: ModelRef, 
           ...(rates.cacheWrite === undefined ? {} : { write: rates.cacheWrite }) } }),
     }],
     template: schedule.template ?? rule.template ?? config.template ?? DEFAULT_CUSTOM_TEMPLATE,
-    multiplier,
+    factors,
+    ...(multiplier === undefined ? {} : { multiplier }),
   };
 }
 
@@ -502,13 +557,17 @@ export interface CustomDiscountWindowView {
 export interface CustomDiscountStatus {
   /** Instant this status was resolved at (epoch ms). */
   at: number;
-  /** Product of the four levels at `now`; `1` when nothing applies. */
-  multiplier: number;
+  /** Combined factor when every category shares it; 1 when nothing applies. Omitted when categories differ. */
+  multiplier?: number;
+  /** Product of the four levels per token category at `now`. */
+  factors: TokenRateFactors;
   /** Time windows contributing to the current factor (empty for always-on factors). */
   active: readonly CustomDiscountWindowView[];
   /** Next instant (epoch ms) at which the combined factor changes. */
   nextAt?: number;
   nextMultiplier?: number;
+  /** Combined factors per token category at `nextAt`. */
+  nextFactors?: TokenRateFactors;
   /** Windows contributing to the factor at `nextAt`; empty when the discount expires. */
   nextActive?: readonly CustomDiscountWindowView[];
   /** IANA timezone used for matching; the same zone should format these instants. */
@@ -532,36 +591,40 @@ const windowView = (value: CustomWindow): CustomDiscountWindowView => ({
 function levelState(
   entries: readonly CustomDiscountWindow[] | undefined,
   time: LocalTime,
-): { factor: number; active: CustomDiscountWindowView[]; windows: CustomWindow[] } {
+): { factors: TokenRateFactors; active: CustomDiscountWindowView[]; windows: CustomWindow[] } {
   const windows: CustomWindow[] = [];
   for (const entry of entries ?? []) {
     if (entry.windows?.length) windows.push(...entry.windows);
   }
   const matched = matchDiscountEntry(entries ?? [], time);
-  const factor = matched === undefined ? 1 : matched.discount;
+  const factors = discountFactors(matched?.discount);
   // The matched entry is either a windowed one (its open windows are the
   // current period) or the entry without windows (no period to show).
   const active = matched?.windows?.length
     ? matched.windows.filter(window => windowMatch(window, time)).map(windowView)
     : [];
-  return { factor, active, windows };
+  return { factors, active, windows };
 }
 
 /**
- * Combined factor of the four levels plus the windows open right now.
+ * Combined factors of the four levels plus the windows open right now. Each
+ * token category is multiplied independently across the levels.
  */
 function discountState(
   config: CustomPricing | undefined, model: ModelRef, time: LocalTime,
-): { multiplier: number; active: CustomDiscountWindowView[]; windows: CustomWindow[] } {
+): { factors: TokenRateFactors; active: CustomDiscountWindowView[]; windows: CustomWindow[] } {
   const provider = providerRule(config, model);
   const rule = customRule(config, model);
   const providerState = levelState(provider?.discountWindows, time);
   const modelState = levelState(rule?.discountWindows, time);
-  // As in `discountMultiplier`, an always-on factor multiplies independently of
-  // the window factor; a missing always-on level is 1.
-  const multiplier = (provider?.discount ?? 1) * providerState.factor * (rule?.discount ?? 1) * modelState.factor;
+  // An always-on factor multiplies independently of the window factor; a
+  // missing always-on level is 1 in every category.
+  const factors = multiplyFactors(
+    multiplyFactors(discountFactors(provider?.discount), providerState.factors),
+    multiplyFactors(discountFactors(rule?.discount), modelState.factors),
+  );
   return {
-    multiplier,
+    factors,
     active: [...providerState.active, ...modelState.active],
     windows: [...providerState.windows, ...modelState.windows],
   };
@@ -583,8 +646,10 @@ function boundaryMinutes(windows: readonly CustomWindow[]): number[] {
  * so only a non-neutral factor needs its windows compared.
  */
 function sameDiscountState(left: ReturnType<typeof discountState>, right: ReturnType<typeof discountState>): boolean {
-  if (Math.abs(left.multiplier - right.multiplier) > 1e-12) return false;
-  if (Math.abs(left.multiplier - 1) <= 1e-12) return true;
+  const leftFactors = [left.factors.input, left.factors.output, left.factors.cacheRead, left.factors.cacheWrite];
+  const rightFactors = [right.factors.input, right.factors.output, right.factors.cacheRead, right.factors.cacheWrite];
+  if (leftFactors.some((factor, index) => Math.abs(factor - rightFactors[index]!) > 1e-12)) return false;
+  if (isNeutralFactors(left.factors)) return true;
   if (left.active.length !== right.active.length) return false;
   return left.active.every((window, index) => {
     const other = right.active[index]!;
@@ -636,14 +701,18 @@ export function customDiscountStatus(
   const time = localTime(now, config.timezone);
   const state = discountState(config, model, time);
   const next = nextDiscountChange(config, model, now);
+  const multiplier = uniformFactor(state.factors);
+  const nextMultiplier = next === undefined ? undefined : uniformFactor(next.state.factors);
   return {
     at: now,
-    multiplier: state.multiplier,
+    ...(multiplier === undefined ? {} : { multiplier }),
+    factors: state.factors,
     active: state.active,
     ...(config.timezone === undefined ? {} : { timezone: config.timezone }),
     ...(next === undefined ? {} : {
       nextAt: next.at,
-      nextMultiplier: next.state.multiplier,
+      ...(nextMultiplier === undefined ? {} : { nextMultiplier }),
+      nextFactors: next.state.factors,
       nextActive: next.state.active,
     }),
   };

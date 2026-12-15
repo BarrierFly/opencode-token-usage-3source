@@ -26,7 +26,7 @@ test("discount status reports the current window, combined factor and the next c
   const model = { providerID: "p", id: "m" };
   // Wednesday 23:30 Shanghai is inside the late window: 0.9 × 0.8 × 0.5 = 0.36.
   const night = customDiscountStatus(config, model, WEDNESDAY_2330)!;
-  assert.ok(Math.abs(night.multiplier - 0.36) < 1e-9);
+  assert.ok(Math.abs(night.multiplier! - 0.36) < 1e-9);
   assert.deepEqual(night.active, [{ start: "22:00", end: "06:00" }]);
   // The window closes at 06:00 Shanghai the next morning.
   assert.equal(night.nextAt, Date.UTC(2026, 11, 9, 22, 0));
@@ -35,7 +35,7 @@ test("discount status reports the current window, combined factor and the next c
 
   // Daytime leaves the window but keeps both always-on factors.
   const day = customDiscountStatus(config, model, WEDNESDAY_1030)!;
-  assert.ok(Math.abs(day.multiplier - 0.72) < 1e-9);
+  assert.ok(Math.abs(day.multiplier! - 0.72) < 1e-9);
   assert.deepEqual(day.active, []);
   // The evening window opens at 22:00 Shanghai and brings the window factor back.
   assert.equal(day.nextAt, Date.UTC(2026, 11, 9, 14, 0));
@@ -264,4 +264,43 @@ test("merged discounts keep file windows when options omit them", () => {
   // The options rule replaces the model rule, so its factor starts over.
   assert.equal(merged.models["p/m"]?.discount, undefined);
   assert.equal(merged.models["p/m"]?.schedules[0]?.prices.input, 10);
+});
+
+test("per-category discount status reports each factor and the next change", () => {
+  const config = parseCustomPricing({
+    timezone: "Asia/Shanghai",
+    models: { "p/m": {
+      prices: { input: 10, output: 20 },
+      discount: { input: 0.5, output: 1, cacheRead: 2 },
+      discountWindows: [{ windows: [{ start: "22:00", end: "06:00" }], discount: { input: 1, output: 2 } }],
+    } },
+  });
+  const model = { providerID: "p", id: "m" };
+  const night = customDiscountStatus(config, model, WEDNESDAY_2330)!;
+  assert.deepEqual(night.factors, { input: 0.5, output: 2, cacheRead: 2, cacheWrite: 1 });
+  assert.equal(night.multiplier, undefined);
+  assert.equal(night.nextAt, Date.UTC(2026, 11, 9, 22, 0));
+  assert.deepEqual(night.nextFactors, { input: 0.5, output: 1, cacheRead: 2, cacheWrite: 1 });
+  assert.equal(night.nextMultiplier, undefined);
+  assert.deepEqual(discountStatusRows(night, WEDNESDAY_2330), [
+    ["Discount", "22–06 input 0.5×, output 2×, cacheRead 2×"],
+    ["Next", "Thu 06 input 0.5×, cacheRead 2×"],
+  ]);
+  assert.deepEqual(discountStatusRows(night, WEDNESDAY_2330, true), [
+    ["Discount", "22:00–06:00 input 0.5× (50% off), output 2× (100% markup), cacheRead 2× (100% markup)"],
+    ["Next", "Thu 06:00 input 0.5× (50% off), cacheRead 2× (100% markup)"],
+  ]);
+  const day = customDiscountStatus(config, model, WEDNESDAY_1030)!;
+  assert.deepEqual(day.factors, { input: 0.5, output: 1, cacheRead: 2, cacheWrite: 1 });
+  assert.deepEqual(day.nextFactors, { input: 0.5, output: 2, cacheRead: 2, cacheWrite: 1 });
+  assert.deepEqual(discountStatusRows(day, WEDNESDAY_1030), [
+    ["Discount", "always-on input 0.5×, cacheRead 2×"],
+    ["Next", "22–06 input 0.5×, output 2×, cacheRead 2×"],
+  ]);
+  // A per-category object with every category at 1 is neutral.
+  const neutral = customDiscountStatus(parseCustomPricing({
+    models: { "p/m": { prices: { input: 1 }, discount: { input: 1, output: 1 } } },
+  }), model, WEDNESDAY_1030)!;
+  assert.equal(neutral.multiplier, 1);
+  assert.deepEqual(discountStatusRows(neutral, WEDNESDAY_1030), []);
 });

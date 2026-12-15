@@ -1,9 +1,9 @@
 import type { PerformanceSummary } from "../core/performance.js";
 import type { RuntimeSummary } from "../core/runtime.js";
 import { costsPartial, incoming } from "../core/usage.js";
-import { formatCustomAmount, localTime } from "../core/pricing/custom.js";
+import { formatCustomAmount, isNeutralFactors, localTime, uniformFactor } from "../core/pricing/custom.js";
 import type { CustomDiscountStatus, CustomDiscountWindowView } from "../core/pricing/custom.js";
-import type { AppliedRates, ContextUsage, Costs, RequestDetails, Summary } from "../core/types.js";
+import type { AppliedRates, ContextUsage, Costs, RequestDetails, Summary, TokenRateFactors } from "../core/types.js";
 import { sourceLabels } from "../services/context/context-sources.js";
 import type { ContextSources } from "../services/context/context-sources.js";
 
@@ -212,6 +212,26 @@ function describeFactor(multiplier: number, detailed: boolean): string {
   return formatDiscount(multiplier) ?? `${factorText(multiplier)} (full price)`;
 }
 
+const TOKEN_FACTOR_FIELDS: readonly (readonly [keyof TokenRateFactors, string])[] = [
+  ["input", "input"], ["output", "output"], ["cacheRead", "cacheRead"], ["cacheWrite", "cacheWrite"],
+];
+
+/** Uniform factors keep the single factor label; mixed factors name each changed category. */
+function describeFactorSet(factors: TokenRateFactors, detailed: boolean): string {
+  const uniform = uniformFactor(factors);
+  if (uniform !== undefined) return describeFactor(uniform, detailed);
+  return TOKEN_FACTOR_FIELDS
+    .filter(([key]) => Math.abs(factors[key] - 1) > 1e-12)
+    .map(([key, label]) => `${label} ${describeFactor(factors[key], detailed)}`)
+    .join(", ");
+}
+
+/** Detailed per-category factor labels for By Model; omitted when neutral. */
+export function formatDiscountFactors(factors: TokenRateFactors | undefined): string | undefined {
+  if (!factors || isNeutralFactors(factors)) return undefined;
+  return describeFactorSet(factors, true);
+}
+
 const clockOf = (minute: number, detailed: boolean) => {
   const hour = Math.floor(minute / 60), rest = minute % 60;
   const value = `${String(hour).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
@@ -230,16 +250,16 @@ export function discountStatusRows(
   status: CustomDiscountStatus | undefined, now = Date.now(), detailed = false,
 ): readonly (readonly [string, string])[] {
   if (!status) return [];
-  const current = status.multiplier;
+  const currentNeutral = isNeutralFactors(status.factors);
   const currentWindows = status.active.map(window => formatDiscountWindow(window, detailed));
   // A neutral factor is the full price. With no period shown the factor comes
   // from always-on levels, which the prefix names so the row is not mistaken
   // for an expired window.
-  const currentPart = current === 1
+  const currentPart = currentNeutral
     ? (detailed ? "full price" : "full")
     : currentWindows.length
-      ? `${currentWindows.join(" + ")} ${describeFactor(current, detailed)}`
-      : `always-on ${describeFactor(current, detailed)}`;
+      ? `${currentWindows.join(" + ")} ${describeFactorSet(status.factors, detailed)}`
+      : `always-on ${describeFactorSet(status.factors, detailed)}`;
 
   let nextPart: string | undefined;
   if (status.nextAt !== undefined) {
@@ -247,7 +267,7 @@ export function discountStatusRows(
     const local = localTime(at, status.timezone);
     const today = localTime(now, status.timezone);
     const sameDay = local.year === today.year && local.month === today.month && local.day === today.day;
-    const factor = status.nextMultiplier ?? 1;
+    const factors = status.nextFactors;
     // The upcoming period is worth showing, not just its start: `22:00–06:00
     // 0.5×` explains the change, while an expiring discount ends with `full
     // price`. A weekday-limited window already names its opening day, so the
@@ -256,14 +276,14 @@ export function discountStatusRows(
     const period = windows.length
       ? windows.map(window => formatDiscountWindow(window, detailed)).join(" + ")
       : `${sameDay ? "" : `${WEEKDAY_NAMES[local.weekday - 1]} `}${clockOf(local.minute, detailed)}`;
-    nextPart = factor === 1
+    nextPart = factors === undefined || isNeutralFactors(factors)
       ? `${period} full price`
-      : `${period} ${describeFactor(factor, detailed)}`;
+      : `${period} ${describeFactorSet(factors, detailed)}`;
   }
 
   // A neutral factor with nothing scheduled has no row. `full` is only shown
   // when a scheduled change is what the rows are explaining.
-  if (current === 1 && !currentWindows.length && nextPart === undefined) return [];
+  if (currentNeutral && !currentWindows.length && nextPart === undefined) return [];
   const rows: Array<readonly [string, string]> = [["Discount", currentPart]];
   if (nextPart !== undefined) rows.push(["Next", nextPart]);
   return rows;

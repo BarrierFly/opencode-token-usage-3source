@@ -61,13 +61,23 @@ export type PriceLens = (typeof priceLenses)[number];
 
 export type PriceSource = "OpenCode" | "Built-in snapshot" | "Free usage reference" | "Custom";
 
+/** Multiplicative factors for each custom-priced token category. */
+export interface TokenRateFactors {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
 export interface AppliedRates {
   lens: PriceLens;
   source: PriceSource;
   lowerExclusive: number | undefined;
   upperInclusive: number | undefined;
-  /** Applied custom discount multiplier; 1 means no discount. Other lenses never set it. */
+  /** Applied uniform custom factor; omitted when neutral or categories differ. */
   discount?: number;
+  /** Applied per-category custom factors when they differ; omitted otherwise. */
+  discountFactors?: TokenRateFactors;
   calls: number;
   rates: {
     input: number | undefined;
