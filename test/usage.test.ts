@@ -218,11 +218,11 @@ test("each lens prices independently; message-recorded cost is ignored", () => {
     { id: "missing", type: "assistant", model: { providerID: "test", id: "unknown" }, tokens: { input: 10 } },
   ]);
   assert.equal(partial.costs.builtin.cost, expected);
-  // One priced and one unpriced call in the same lens keeps the subtotal and marks partial.
+  // One priced and one unpriced call in the same lens keeps the subtotal and marks it with `+`.
   assert.equal(partial.costs.builtin.status, "partial");
   assert.equal(partial.costs.custom.status, "unavailable");
   assert.equal(usageRows(partial).find(([label]) => label === "Est. Cost")?.[1], formatCosts(partial.costs));
-  assert.match(formatCosts(partial.costs), / · partial$/);
+  assert.equal(formatCosts(partial.costs), `$-/$${expected.toFixed(2)}+/$-`);
 });
 
 test("mixed-model trees price every message with its own model", () => {
@@ -278,7 +278,7 @@ test("model cost rows reconcile with tree cost across runtime, official, free an
   assert.equal(runtimeRow.tokens, 1_500_100);
   assert.equal(fallbackRow.costs.builtin.cost, estimate(normalize({ input: 1_000_000 }), snapshotPrices(fallback)).cost);
   assert.equal(fallbackRow.costs.opencode.status, "unavailable");
-  assert.equal(formatCosts(runtimeRow.costs), "$3.00/$-/$- · partial");
+  assert.equal(formatCosts(runtimeRow.costs), "$3.00+/$-/$-");
   const freeRow = models.find(row => row.model === modelKey(free))!;
   assert.equal(formatCosts(freeRow.costs), "$0.00/$-/$-");
   const unknownRow = models.find(row => row.model === "Unknown model")!;
@@ -525,11 +525,12 @@ test("three-lens cost strings round to the visible precision and mark missing an
     template,
   });
   assert.equal(formatLensCosts(costs([0.22, "complete"], [0.004, "complete"], [0, "unavailable"])), "$0.22/<$0.01/$-");
-  assert.equal(formatLensCosts(costs([3, "partial"], [0, "complete"], [0, "empty"])), "$3.00/$0.00/$0.00");
+  assert.equal(formatLensCosts(costs([3, "partial"], [0, "complete"], [0, "empty"])), "$3.00+/$0.00/$0.00");
   assert.equal(formatLensCosts(costs([0, "unavailable"], [0, "unavailable"], [0, "unavailable"])), "$-/$-/$-");
-  // A partial lens keeps its subtotal; the flag is appended once by formatCosts.
-  assert.equal(formatCosts(costs([1, "partial"], [2, "partial"], [0, "complete"])), "$1.00/$2.00/$0.00 · partial");
+  // A partial lens keeps its subtotal and marks it with a plus; complete lenses have no suffix.
+  assert.equal(formatCosts(costs([1, "partial"], [2, "partial"], [0, "complete"])), "$1.00+/$2.00+/$0.00");
   assert.equal(formatCosts(costs([1, "complete"], [2, "complete"], [3, "complete"])), "$1.00/$2.00/$3.00");
+  assert.equal(formatCosts(costs([1, "partial"], [2, "complete"], [3, "partial"], "￥0.00")), "$1.00+/$2.00/￥3.00+");
   // Custom template decorations carry through the custom lens only.
   assert.equal(formatLensCosts(costs([0, "unavailable"], [0, "unavailable"], [42.5, "complete"], "￥0.00")), "$-/$-/￥42.50");
   assert.equal(formatLensCosts(costs([0, "unavailable"], [0, "unavailable"], [12, "complete"], "0.00 credits")), "$-/$-/12.00 credits");

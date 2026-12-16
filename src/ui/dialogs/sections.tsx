@@ -162,7 +162,6 @@ export function ByModelSection(props: {
   models: () => readonly ModelCost[];
   detailed: () => boolean;
   number: (value: number) => string;
-  pairColumns: () => boolean;
 }): JSX.Element {
   return (
     <box>
@@ -187,7 +186,7 @@ export function ByModelSection(props: {
                 return (
                   <box marginTop={1}>
                     <text fg={props.theme().muted} wrapMode="word">{LENS_TITLES[rates.lens]} · {rates.source} · {formatRateTier(rates)} · {countLabel(rates.calls, "call")}{factor ? ` · ${factor}` : ""}</text>
-                    {requestRowsList(props.theme(), rateRows(rates), props.pairColumns())}
+                    {requestRowsList(props.theme(), rateRows(rates), false)}
                   </box>
                 );
               }}</For>

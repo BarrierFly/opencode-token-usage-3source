@@ -10,7 +10,7 @@ Install this fork by cloning it, running `npm ci && npm run build`, and adding t
 
 ## How to see estimated API costs in OpenCode?
 
-With **opencode-token-usage** installed, check **Est. Cost** in the sidebar or open `/token-usage` and review **By Model**. The plugin estimates each recorded assistant and compaction call in three lenses — OpenCode's resolved prices, an offline packaged snapshot, and your optional custom pricing — shown as `$0.00/$0.00/$0.00`. A lens with no price for any call shows a `-` marker; a lens with only some calls priced keeps its subtotal and marks the triple `partial`. The custom lens can use your own unit and time-of-day rates. Estimates exclude items such as gateway markups, tool fees and taxes, and are not provider bills. See the [README's pricing behavior](../README.md#behavior).
+With **opencode-token-usage** installed, check **Est. Cost** in the sidebar or open `/token-usage` and review **By Model**. The plugin estimates each recorded assistant and compaction call in three lenses — OpenCode's resolved prices, an offline packaged snapshot, and your optional custom pricing — shown as `$0.00/$0.00/$0.00`. A lens with no price for any call shows a `-` marker; a lens with only some calls priced keeps its subtotal and appends `+` after that lens's number. The custom lens can use your own unit and time-of-day rates. Estimates exclude items such as gateway markups, tool fees and taxes, and are not provider bills. See the [README's pricing behavior](../README.md#behavior).
 
 ## How to monitor TPS and TTFT in OpenCode?
 
@@ -44,9 +44,9 @@ They answer different questions. **Context Window** uses the viewed session's la
 
 Yes. **Total** adds Input, Output, Reasoning, Cache Read and Cache Write. **Input** excludes both cache categories, and **Output** excludes Reasoning, so those categories are not counted twice. **Cache Rate** is `Cache Read ÷ (Input + Cache Read + Cache Write)`: its denominator is all incoming tokens, not just uncached input or all tokens including output. See the [README's metric definitions](../README.md#metrics).
 
-## Why does estimated cost show —, partial or $0.00?
+## Why does estimated cost show —, a plus sign or $0.00?
 
-Cost shows three independent lenses as `$0.00/$0.00/￥0.00`: OpenCode's catalog, the packaged snapshot and custom pricing. A lens's missing marker `-` with its unit (`$-`) means that lens cannot price any recorded call; `partial` means one lens covered only some calls and shows a known subtotal; `$0.00` means that lens yielded a confirmed zero estimate, not that pricing data is missing. A positive amount too small to display at the lens's precision uses a `<` floor (such as `<$0.01`) instead of reading as free. The custom lens uses whatever unit your template declares (for example `￥`). None of these labels guarantees a matching provider bill. See the [README's pricing and display rules](../README.md#behavior) and [custom pricing keys and troubleshooting](pricing.md#自定义价格).
+Cost shows three independent lenses as `$0.00/$0.00/￥0.00`: OpenCode's catalog, the packaged snapshot and custom pricing. A lens's missing marker `-` with its unit (`$-`) means that lens cannot price any recorded call; a `+` right after a lens's number means that lens covered only some calls and shows a known subtotal (for example `$1.00+/$0.00/$0.00`); `$0.00` means that lens yielded a confirmed zero estimate, not that pricing data is missing. A positive amount too small to display at the lens's precision uses a `<` floor (such as `<$0.01`) instead of reading as free. The custom lens uses whatever unit your template declares (for example `￥`). None of these labels guarantees a matching provider bill. See the [README's pricing and display rules](../README.md#behavior) and [custom pricing keys and troubleshooting](pricing.md#自定义价格).
 
 ## Do prices update automatically, and does the plugin fetch them at runtime?
 

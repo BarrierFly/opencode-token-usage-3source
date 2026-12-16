@@ -6,6 +6,13 @@ Major features, behavior changes, and fixes are listed in reverse version order.
 
 Price entries reflect the built-in snapshot for that version and do not represent current rates or provider bills. See [README.md](README.md) for current usage and statistics conventions, and the [verification record](docs/verification.md) for historical checks and validation boundaries.
 
+## [0.5.39] - 2026-12-16
+
+### Changed
+
+- A partially priced lens now appends `+` directly after that lens's amount (`$1.00+/$0.00/$0.00`, `￥5.00+`) instead of appending ` · partial` once to the whole triple. The plus also follows the pre-discount original amount when shown, and the sidebar, dialog Session, By Model and subagent one-line summaries stay consistent.
+- By Model detailed mode lists the five category rates (`Input`, `Output`, `Reasoning`, `Cache Read`, `Cache Write`) one per line instead of pairing them into two columns.
+
 ## [0.5.38] - 2026-12-15
 
 ### Added

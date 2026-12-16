@@ -223,7 +223,7 @@ test("a partial custom lens still reports its own pre-factor subtotal", () => {
   // Only the priced call contributes to the pre-factor total; it is not a
   // complete stand-in for the whole tree, hence the partial marker.
   assert.equal(summary.costs.customOriginal, 10);
-  assert.equal(formatCostsWithOriginal(summary.costs), "$-/$-/$5.00 (orig $10.00) · partial");
+  assert.equal(formatCostsWithOriginal(summary.costs), "$-/$-/$5.00+ (orig $10.00+)");
 });
 
 test("the original price is shown next to every factored custom total", () => {

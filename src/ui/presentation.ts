@@ -1,6 +1,6 @@
 import type { PerformanceSummary } from "../core/performance.js";
 import type { RuntimeSummary } from "../core/runtime.js";
-import { costsPartial, incoming } from "../core/usage.js";
+import { incoming } from "../core/usage.js";
 import { formatCustomAmount, isNeutralFactors, localTime, uniformFactor } from "../core/pricing/custom.js";
 import type { CustomDiscountStatus, CustomDiscountWindowView } from "../core/pricing/custom.js";
 import type { AppliedRates, ContextUsage, Costs, RequestDetails, Summary, TokenRateFactors } from "../core/types.js";
@@ -67,18 +67,25 @@ export function fitUsageSummary(fields: readonly (readonly [string, string | und
 const formatDollarLens = (cost: number, status: Costs["opencode"]["status"]) => {
   if (status === "unavailable") return "$-";
   const amount = safe(cost);
-  return amount > 0 && amount < 0.005 ? "<$0.01" : `$${amount.toFixed(2)}`;
+  const formatted = amount > 0 && amount < 0.005 ? "<$0.01" : `$${amount.toFixed(2)}`;
+  return status === "partial" ? `${formatted}+` : formatted;
 };
+
+/** A partial lens shows a lower-bound subtotal, marked with a trailing plus. */
+const partialMarker = (text: string, status: Costs["opencode"]["status"]) => status === "partial" ? `${text}+` : text;
 
 /**
  * `$0.00/$0.00/￥0.00`: OpenCode catalog / built-in snapshot / custom. A lens
  * that cannot price any call shows the missing marker `-` with its unit
- * (`$-`, `￥-`), while a partially priced lens keeps its known subtotal.
- * The two USD lenses keep the plugin's precision-safe amount format; the
- * custom lens is governed entirely by its configured template.
+ * (`$-`, `￥-`), while a partially priced lens keeps its known subtotal with a
+ * trailing `+`. The two USD lenses keep the plugin's precision-safe amount
+ * format; the custom lens is governed entirely by its configured template.
  */
 export function formatLensCosts(costs: Costs): string {
-  const custom = formatCustomAmount(costs.template, costs.custom.status === "unavailable" ? undefined : costs.custom.cost);
+  const custom = partialMarker(
+    formatCustomAmount(costs.template, costs.custom.status === "unavailable" ? undefined : costs.custom.cost),
+    costs.custom.status,
+  );
   return `${formatDollarLens(costs.opencode.cost, costs.opencode.status)}/${formatDollarLens(costs.builtin.cost, costs.builtin.status)}/${custom}`;
 }
 
@@ -106,10 +113,13 @@ export function costAmountSegments(costs: Costs): readonly CostAmountSegment[] {
     return [{ text: "—" }];
   }
   const dollars = `${formatDollarLens(costs.opencode.cost, costs.opencode.status)}/${formatDollarLens(costs.builtin.cost, costs.builtin.status)}/`;
-  const charged = formatCustomAmount(costs.template, costs.custom.status === "unavailable" ? undefined : costs.custom.cost);
+  const charged = partialMarker(
+    formatCustomAmount(costs.template, costs.custom.status === "unavailable" ? undefined : costs.custom.cost),
+    costs.custom.status,
+  );
   const original = costs.custom.status === "unavailable" ? undefined : costs.customOriginal;
   if (original === undefined) return [{ text: `${dollars}${charged}` }];
-  const base = formatCustomAmount(costs.template, original);
+  const base = partialMarker(formatCustomAmount(costs.template, original), costs.custom.status);
   // Both amounts can round to the same visible string (for example two values
   // below the display precision). Repeating it would suggest a discount that
   // the configured precision cannot show, so keep the single amount.
@@ -135,7 +145,7 @@ export function formatCostsWithOriginal(costs: Costs): string {
   const original = base[1]?.text;
   const charged = base[0]!.text.trimEnd();
   const marker = original === undefined ? "" : ` (orig ${original})`;
-  return `${charged}${marker}${costsPartial(costs) ? " · partial" : ""}`;
+  return `${charged}${marker}`;
 }
 
 /** The three-lens string, or `—` when no lens had any billable call to show. */
@@ -143,7 +153,7 @@ export function formatCosts(costs: Costs): string {
   const lens = [costs.opencode, costs.builtin, costs.custom];
   // An empty session (no billable call in any lens) has nothing to price.
   if (lens.every(value => value.status === "empty")) return "—";
-  return `${formatLensCosts(costs)}${costsPartial(costs) ? " · partial" : ""}`;
+  return formatLensCosts(costs);
 }
 
 /** Per-million rates need more precision than a rounded total cost. */

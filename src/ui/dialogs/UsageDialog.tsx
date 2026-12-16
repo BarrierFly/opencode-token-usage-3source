@@ -102,7 +102,7 @@ export function UsageDialog(props: {
             <LastRequestSection theme={theme} request={request} time={requestTime} compact={compact} pairColumns={pairColumns} />
             <ContextBreakdownSection theme={theme} sources={sources} detailed={detailed} number={number} barWidth={breakdownBar} />
             <SessionSection theme={theme} summary={() => state().summary} runtime={runtime} discountRows={discountRows} detailed={detailed} />
-            <ByModelSection theme={theme} models={models} detailed={detailed} number={number} pairColumns={pairColumns} />
+            <ByModelSection theme={theme} models={models} detailed={detailed} number={number} />
           </box>
         </scrollbox>
       </Show>
